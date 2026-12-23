@@ -42,7 +42,7 @@ class PlaybackTest {
 
     @After fun cleanUp() {
         scenario.close()
-        added.forEach { context.contentResolver.delete(it, null, null) }
+        added.forEach { runCatching { context.contentResolver.delete(it, null, null) } }
     }
 
     private fun find(by: BySelector, timeout: Long = 30_000): UiObject2 =
@@ -87,6 +87,7 @@ class PlaybackTest {
     private fun openAndWait(uri: Uri) {
         vm { it.open(uri) }
         waitUntil("first frame") { vm { !it.state.value.loading } }
+        assertNull(vm { it.state.value.error })
         vm { it.player.pause() }
     }
 
@@ -115,7 +116,7 @@ class PlaybackTest {
         find(By.descStartsWith("Video taken")).click()
         device.wait(Until.findObject(By.text("Add")), 3_000)?.click()
 
-        waitUntil("clip playing") { vm { it.state.value.run { playing && !loading } && it.player.currentPosition > 300 } }
+        waitUntil("clip playing") { vm { it.state.value.run { playing && !loading && error == null } && it.player.currentPosition > 300 } }
         find(By.textContains("3840 × 2160"))
         find(By.textContains("29.97 fps"))
         find(By.textContains("10-bit"))

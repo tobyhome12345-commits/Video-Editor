@@ -31,6 +31,12 @@ class ClipInfoTest {
         assertEquals(8, format("hvc1.1.6.L153.B0").bitDepth())
     }
 
+    @Test fun rotatedClipsArePortrait() {
+        val f = format("hvc1.2.4.L153.B0")
+        assertEquals(16f / 9, f.displayAspect()!!, 0.001f)
+        assertEquals(9f / 16, f.buildUpon().setRotationDegrees(90).build().displayAspect()!!, 0.001f)
+    }
+
     @Test fun errorsNameTheFormatAndExplainWhatToDo() {
         val e = describePlaybackError(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, format("hvc1.2.4.L153.B0"))
         assertTrue(e.detail.contains("3840 × 2160"))

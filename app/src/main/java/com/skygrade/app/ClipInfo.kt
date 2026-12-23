@@ -34,6 +34,13 @@ fun Format.bitDepth(): Int? = colorInfo?.lumaBitdepth?.takeIf { it > 0 }
         else -> null
     }
 
+/** The shape of the picture as shown, after any rotation the camera asked for. */
+fun Format.displayAspect(): Float? {
+    if (width <= 0 || height <= 0) return null
+    val stored = width * pixelWidthHeightRatio / height
+    return if (rotationDegrees % 180 == 0) stored else 1 / stored
+}
+
 fun Format.codecName(): String = when (sampleMimeType) {
     MimeTypes.VIDEO_H265 -> "HEVC"
     MimeTypes.VIDEO_H264 -> "H.264"

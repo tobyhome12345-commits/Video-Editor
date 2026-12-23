@@ -14,9 +14,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
-import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.CopyOnWriteArraySet
 
 data class PlayerState(
     val uri: Uri? = null,
@@ -51,8 +53,16 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private var ticker: Job? = null
     private var videoFormat: Format? = null
 
+    /** Decoders that accepted the current clip but then couldn't play it. */
+    private val failedDecoders = CopyOnWriteArraySet<String>()
+
+    private val decoders = MediaCodecSelector { mime, secure, tunneling ->
+        val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
+        all.filter { it.name !in failedDecoders }.ifEmpty { all }
+    }
+
     val player: ExoPlayer = ExoPlayer.Builder(app)
-        .setRenderersFactory(DefaultRenderersFactory(app).setEnableDecoderFallback(true))
+        .setRenderersFactory(DefaultRenderersFactory(app).setEnableDecoderFallback(true).setMediaCodecSelector(decoders))
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true,
@@ -80,6 +90,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private fun open(uri: Uri, startMs: Long, play: Boolean) {
         saved[KEY_URI] = uri
         videoFormat = null
+        failedDecoders.clear()
         _position.value = startMs
         _state.value = PlayerState(uri = uri, loading = true)
         viewModelScope.launch {
@@ -100,6 +111,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     }
 
     fun retry() {
+        failedDecoders.clear()
         _state.update { it.copy(error = null, loading = true) }
         player.prepare()
     }
@@ -138,7 +150,10 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         getApplication<Application>().contentResolver
             .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
-    }.getOrNull() ?: uri.lastPathSegment.orEmpty()
+    }.getOrNull()
+        // The photo picker hides real file names and gives a bare number instead.
+        ?.takeUnless { it.substringBeforeLast('.').all(Char::isDigit) }
+        ?: "Your clip"
 
     private inner class Events : Player.Listener {
         override fun onTracksChanged(tracks: Tracks) {
@@ -151,16 +166,12 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             }
         }
 
-        override fun onVideoSizeChanged(size: VideoSize) {
-            if (size.width > 0 && size.height > 0) {
-                _state.update { it.copy(aspect = size.width * size.pixelWidthHeightRatio / size.height) }
-            }
-        }
-
         override fun onRenderedFirstFrame() = _state.update { it.copy(loading = false) }
 
-        override fun onPlayerError(error: PlaybackException) =
-            _state.update { it.copy(error = describePlaybackError(error.errorCode, videoFormat), loading = false) }
+        override fun onPlayerError(error: PlaybackException) {
+            if (switchDecoder(error)) player.prepare()
+            else _state.update { it.copy(error = describePlaybackError(error.errorCode, videoFormat), loading = false) }
+        }
 
         override fun onEvents(player: Player, events: Player.Events) {
             _state.update {
@@ -173,6 +184,15 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             if (player.playbackState != Player.STATE_IDLE) _position.value = player.currentPosition
             trackPosition(player.isPlaying)
         }
+    }
+
+    /** Some decoders claim to support a clip, then fail on its first frames. If so, move on to the next one. */
+    private fun switchDecoder(error: PlaybackException): Boolean {
+        val failed = (error.cause as? MediaCodecDecoderException)?.codecInfo?.name ?: return false
+        val mime = videoFormat?.sampleMimeType ?: return false
+        if (!_state.value.loading || !failedDecoders.add(failed)) return false
+        return runCatching { MediaCodecSelector.DEFAULT.getDecoderInfos(mime, false, false) }
+            .getOrDefault(emptyList()).any { it.name !in failedDecoders }
     }
 
     /** ExoPlayer quietly plays just the sound when it can't show the video, so check for that here. */
@@ -189,8 +209,10 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
             else -> {
                 val i = (0 until chosen.length).first { chosen.isTrackSelected(it) }
-                videoFormat = chosen.getTrackFormat(i)
-                _state.update { it.copy(details = chosen.getTrackFormat(i).summary()) }
+                val format = chosen.getTrackFormat(i)
+                videoFormat = format
+                // With GPU effects on, Media3 doesn't report the video size, so take the shape from the track.
+                _state.update { it.copy(details = format.summary(), aspect = format.displayAspect() ?: it.aspect) }
             }
         }
     }

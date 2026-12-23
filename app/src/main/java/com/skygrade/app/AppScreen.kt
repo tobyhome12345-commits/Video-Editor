@@ -129,7 +129,9 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
             ErrorCard(state.error, onRetry = vm::retry, onClose = vm::close)
         }
 
-        AnimatedVisibility(showControls, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+        // There's no room for both the title and an error card in landscape.
+        val showTitle = showControls && !(landscape && state.error != null)
+        AnimatedVisibility(showTitle, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
             TopBar(state, vm::close)
         }
         AnimatedVisibility(

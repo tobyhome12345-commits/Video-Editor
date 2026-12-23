@@ -53,7 +53,7 @@ assert p.wait() == 0
 
 def ff(*a): subprocess.run(FF + list(a), check=True)
 tmp = os.path.join(out, "tmp.mp4")
-ff("-i", master, "-t", "3", "-vf", "scale=1920:1080,format=yuv420p", "-c:v", "libx264", "-crf", "26", "-c:a", "aac", tmp)
+ff("-i", master, "-t", "3", "-vf", "crop=1215:2160,scale=1080:1920,transpose=1,format=yuv420p", "-c:v", "libx264", "-crf", "26", "-c:a", "aac", tmp)
 ff("-display_rotation", "90", "-i", tmp, "-c", "copy", os.path.join(out, "portrait.mp4"))
 os.remove(tmp)
 ff("-i", master, "-vn", "-c:a", "copy", os.path.join(out, "sound_only.mp4"))
