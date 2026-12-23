@@ -284,7 +284,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         getApplication<Application>().contentResolver
             .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
-    }.getOrNull()
+    }.getOrNull() ?: uri.lastPathSegment?.takeIf { uri.scheme == "file" }
 
     private fun displayName(uri: Uri): String = fileName(uri)
         // The photo picker hides real file names and gives a bare number instead.
@@ -339,6 +339,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     /** Something broke inside the video pipeline, rather than with the clip. */
     private fun isGlitch(error: PlaybackException): Boolean =
         error.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED ||
+            error.errorCode == PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK ||
             error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
 
     /** Some decoders claim to support a clip, then fail on its first frames. If so, move on to the next one. */

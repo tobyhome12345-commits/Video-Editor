@@ -125,21 +125,24 @@ fun LutBar(luts: LutState, hdr: Boolean, onSelect: (LutEntry?) -> Unit, onImport
     val list = rememberLazyListState()
     LaunchedEffect(luts.active?.id, luts.library) {
         val i = luts.library.indexOfFirst { it.id == luts.active?.id }
-        // Two chips come before the first LUT.
-        if (i >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == i + 2 && it.offset >= 0 }) list.animateScrollToItem(i + 1)
+        // "Original" comes before the first LUT.
+        if (i >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == i + 1 && it.offset >= 0 }) list.animateScrollToItem(i)
     }
-    LazyRow(
-        Modifier.fillMaxWidth(), list,
-        contentPadding = PaddingValues(horizontal = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        item("import") {
-            if (luts.library.isEmpty()) Chip("Import a LUT", R.drawable.ic_add, busy = luts.busy, onClick = onImport)
-            else Chip("LUT library", R.drawable.ic_library, busy = luts.busy, onClick = onLibrary)
+    Row(Modifier.fillMaxWidth().padding(start = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Stays put while the looks scroll, so the library is always one tap away.
+        if (luts.library.isEmpty()) Chip("Import a LUT", R.drawable.ic_add, busy = luts.busy, onClick = onImport)
+        else {
+            Chip("LUT library", R.drawable.ic_library, busy = luts.busy, onClick = onLibrary)
+            LazyRow(
+                Modifier.weight(1f), list,
+                contentPadding = PaddingValues(start = 8.dp, end = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                item("none") { Chip("Original", selected = luts.active == null) { onSelect(null) } }
+                items(luts.library, { it.id }) { lut -> Chip(lut.name, selected = luts.active?.id == lut.id) { onSelect(lut) } }
+            }
         }
-        if (luts.library.isNotEmpty()) item("none") { Chip("Original", selected = luts.active == null) { onSelect(null) } }
-        items(luts.library, { it.id }) { lut -> Chip(lut.name, selected = luts.active?.id == lut.id) { onSelect(lut) } }
     }
 }
 
