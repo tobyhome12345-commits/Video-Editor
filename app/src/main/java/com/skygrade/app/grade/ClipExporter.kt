@@ -72,8 +72,10 @@ class ClipExporter(private val context: Context) {
             val needed = (bitrate + AUDIO_BITRATE) / 8 * length / 1000 * 11 / 10 + SPARE_BYTES
             if (Environment.getExternalStorageDirectory().usableSpace < needed) throw NotEnoughSpaceException(needed)
         }
-        val target = withContext(Dispatchers.IO) { createHidden(name) }
+        // Kept outside the block that makes it, which gives nothing back if the user cancels at that very moment.
+        var made: Uri? = null
         try {
+            val target = withContext(Dispatchers.IO) { createHidden(name) { made = it } }
             // Android lets an app write straight to its own gallery files, so a big clip never needs space for two copies.
             val path = withContext(Dispatchers.IO) { pathOf(target) }
             look.strict = true
@@ -92,7 +94,7 @@ class ClipExporter(private val context: Context) {
             withContext(Dispatchers.IO) { show(target) }
             return SavedVideo(target, withContext(Dispatchers.IO) { savedInTenBit(target) })
         } catch (e: Throwable) {
-            withContext(NonCancellable + Dispatchers.IO) { runCatching { context.contentResolver.delete(target, null, null) } }
+            withContext(NonCancellable + Dispatchers.IO) { made?.let { runCatching { context.contentResolver.delete(it, null, null) } } }
             throw e
         }
     }
@@ -168,8 +170,8 @@ class ClipExporter(private val context: Context) {
         return maxOf(original, good).coerceIn(4_000_000, 200_000_000).toInt()
     }
 
-    /** Makes a gallery entry that stays hidden until the video is finished. */
-    private fun createHidden(name: String): Uri {
+    /** Makes a gallery entry that stays hidden until the video is finished. [onMade] gets it before anything else can fail. */
+    private fun createHidden(name: String, onMade: (Uri) -> Unit): Uri {
         val resolver = context.contentResolver
         val target = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, name)
@@ -177,6 +179,7 @@ class ClipExporter(private val context: Context) {
             put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/SkyGrade")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }) ?: throw IOException("The gallery refused a new video")
+        onMade(target)
         resolver.openFileDescriptor(target, "w")?.close() // creates the empty file and its folder
         return target
     }

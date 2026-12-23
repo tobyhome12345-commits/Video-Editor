@@ -33,6 +33,7 @@ class PlaybackTest : DeviceTest() {
 
         find(By.desc("Pause")).click()
         find(By.desc("Play"))
+        Thread.sleep(500) // The player's clock corrects itself just after a pause, by quite a bit on a slow emulator.
         val paused = vm { it.player.currentPosition }
         Thread.sleep(700)
         assertEquals("paused clip must hold still", paused, vm { it.player.currentPosition })

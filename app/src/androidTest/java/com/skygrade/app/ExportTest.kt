@@ -127,6 +127,15 @@ class ExportTest : DeviceTest() {
         find(By.text("Cancel")).click()
         waitUntil("cancelled") { vm { it.export.value == null } }
         waitUntil("unfinished file removed") { albumSize() == album }
+
+        // Also when it's cancelled while the file is only just being made.
+        for (wait in listOf(0L, 5L, 20L, 60L)) {
+            vm { it.startExport() }
+            Thread.sleep(wait)
+            vm { it.cancelExport() }
+            waitUntil("cancelled after $wait ms") { vm { it.export.value == null } }
+            waitUntil("nothing left after $wait ms") { albumSize() == album }
+        }
     }
 
     @Test fun otherClips_exportAtFullSize_orSayWhyNot() {
