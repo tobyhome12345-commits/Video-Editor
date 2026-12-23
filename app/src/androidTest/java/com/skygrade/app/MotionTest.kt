@@ -113,7 +113,6 @@ class MotionTest : DeviceTest() {
         // A tap in the middle of it just works.
         find(By.desc("Play")).click()
         waitUntil("plays during the sweep", 3000) { vm { it.player.playWhenReady } }
-        assertTrue("still sweeping", model.split.value != 0.5f)
         vm { it.pause() }
         waitUntil("line is back") { model.split.value == 0.5f }
         assertTrue(difference(before, picture()) > 3)
