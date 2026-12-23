@@ -33,6 +33,9 @@ android {
     // The device tests import the starter LUT that people download.
     sourceSets["androidTest"].assets.srcDir("../luts")
 
+    // The stabiliser, built from native/ by tools/build_native.sh. Phones use arm64, the test emulator x86_64.
+    defaultConfig { ndk { abiFilters += listOf("arm64-v8a", "x86_64") } }
+
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

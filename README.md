@@ -8,6 +8,7 @@ Colour grading for D-Log drone footage, right on the phone and fully offline. Ko
 - [x] Step 2: LUT library and before/after preview
 - [x] Step 3: LUT strength, exposure, contrast and saturation
 - [x] Step 4: trim and export
+- [ ] Step 5: built-in stabilisation (in progress: the app can tell whether a clip has gyro data)
 
 ## Starter LUT
 
@@ -18,3 +19,9 @@ Colour grading for D-Log drone footage, right on the phone and fully offline. Ko
 Every push runs `.github/workflows/android.yml`: build and unit tests, then on-device tests in an emulator, then the tested APK is signed and published as a release. The signing key lives only in the `SIGNING_KEY` GitHub secret (see `tools/sign.sh`).
 
 `tools/make_test_clips.py` recreates the test clips.
+
+`native/` is the stabiliser: a small Rust library on top of [Gyroflow](https://github.com/gyroflow/gyroflow)'s `gyroflow-core` and [telemetry-parser](https://github.com/AdrianEddy/telemetry-parser). `tools/build_native.sh arm64-v8a x86_64` builds it, and has to run before Gradle. It needs Rust and the Android NDK. `tools/get_gyro_clip.sh` fetches the GoPro clip that the gyro test uses.
+
+## Licence
+
+SkyGrade is free software under the GNU General Public License, version 3 or later. See [LICENSE](LICENSE). It contains `gyroflow-core`, copyright Adrian Eddy and the Gyroflow contributors, under GPLv3 or later with an app store exception, unchanged from commit [0534e6aa](https://github.com/gyroflow/gyroflow/tree/0534e6aa909246e1d36069886085db9811af0dc9).

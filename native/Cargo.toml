@@ -1,0 +1,26 @@
+[package]
+name = "skygrade-stab"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "skygrade_stab"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Gyroflow's engine. It brings in telemetry-parser at the version it was made for. Pinned, so builds never change by themselves.
+gyroflow-core = { git = "https://github.com/gyroflow/gyroflow", rev = "0534e6aa909246e1d36069886085db9811af0dc9" }
+serde_json = "1.0"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+ndk-context = "0.1.1"
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+strip = true
+# A bug in here must reach Kotlin as an error, not close the app.
+panic = "unwind"

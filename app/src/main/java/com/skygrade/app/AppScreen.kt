@@ -96,6 +96,9 @@ private fun HomeScreen(onGallery: () -> Unit, onFiles: () -> Unit) {
         ) { ButtonLabel(R.drawable.ic_folder, "Browse files") }
         Spacer(Modifier.height(20.dp))
         Text("Your original video is never changed", fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f))
+        Spacer(Modifier.height(28.dp))
+        Text("Gyro engine by Gyroflow  ·  Free software under GPLv3, with no warranty\ngithub.com/tobyhome12345-commits/Video-Editor",
+            fontSize = 11.sp, lineHeight = 16.sp, color = Color.White.copy(alpha = 0.55f), textAlign = TextAlign.Center)
     }
 }
 
@@ -215,6 +218,9 @@ private fun TopBar(state: PlayerState, onClose: () -> Unit, onExport: () -> Unit
         Column(Modifier.weight(1f)) {
             Text(state.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (state.details.isNotEmpty()) Text(state.details, color = Mist, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (state.error == null) state.gyro?.let {
+                Text(if (it.found) "Gyro data found" else "No gyro data", color = if (it.found) Amber else Mist, fontSize = 13.sp)
+            }
         }
         if (state.error == null && !state.loading) {
             Spacer(Modifier.width(12.dp))

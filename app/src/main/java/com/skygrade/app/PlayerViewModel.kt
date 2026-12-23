@@ -33,6 +33,8 @@ import com.skygrade.app.grade.LutException
 import com.skygrade.app.grade.LutLibrary
 import com.skygrade.app.grade.Tool
 import com.skygrade.app.grade.Trim
+import com.skygrade.app.gyro.GyroInfo
+import com.skygrade.app.gyro.GyroReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,6 +63,8 @@ data class PlayerState(
     val error: ClipError? = null,
     /** HDR clips play normally, but LUTs and sliders aren't made for them. */
     val hdr: Boolean = false,
+    /** Null while the clip is still being checked. */
+    val gyro: GyroInfo? = null,
 )
 
 data class LutState(
@@ -83,6 +87,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     private val library = LutLibrary(File(app.filesDir, "luts"))
     private val grade = GradeSettings()
+    private val gyroReader = GyroReader(app)
     private val _luts = MutableStateFlow(LutState())
     val luts = _luts.asStateFlow()
 
@@ -175,6 +180,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         viewModelScope.launch {
             val name = withContext(Dispatchers.IO) { displayName(uri) }
             _state.update { if (it.uri == uri) it.copy(name = name) else it }
+            val gyro = withContext(Dispatchers.IO) { gyroReader.read(uri, fileName(uri) ?: "clip.mp4") }
+            _state.update { if (it.uri == uri) it.copy(gyro = gyro) else it }
         }
         player.setMediaItem(MediaItem.fromUri(uri), startMs)
         setPlaying(play)

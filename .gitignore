@@ -9,3 +9,7 @@ local.properties
 *.keystore
 *.p12
 SIGNING_KEY*
+# Built by tools/build_native.sh
+app/src/main/jniLibs/
+# Fetched by tools/get_gyro_clip.sh
+app/src/androidTest/assets/gopro_hero6.mp4
