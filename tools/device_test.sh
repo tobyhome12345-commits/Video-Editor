@@ -8,8 +8,8 @@ mkdir -p "$out"
 if [ "$suite" = colour ]; then
   tests="$pkg.GradeEffectTest"
 elif [ "$amount" = core ]; then
-  tests="$pkg.LutTest#zProbe,$pkg.LutTest#allThreeSizes_areExactOnScreen_andSavedForNextTime"
-  tests+=",$pkg.LutTest#lutStaysOn_whilePlaying_scrubbing_andInLandscape"
+  tests="$pkg.LutTest#importFromFiles_compareByFinger_andSwitchLooks,$pkg.LutTest#allThreeSizes_areExactOnScreen_andSavedForNextTime"
+  tests+=",$pkg.LutTest#lutStaysOn_whilePlaying_scrubbing_andInLandscape,$pkg.PlaybackTest#galleryImport_play_pause_scrub_replay_andOriginalUntouched"
 else
   tests="$pkg.LutTest,$pkg.PlaybackTest"
 fi

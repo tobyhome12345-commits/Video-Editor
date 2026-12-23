@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.media3.common.Player
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -108,6 +109,10 @@ abstract class DeviceTest {
         waitUntil("first frame") { vm { !it.state.value.loading } }
         assertNull(vm { it.state.value.error })
         vm { it.player.pause() }
+        // A slow emulator's picture can lag far behind the clock, so hold on one known frame before comparing pictures.
+        vm { it.scrubTo(500); it.endScrub() }
+        waitUntil("holding still") { vm { it.player.playbackState == Player.STATE_READY } }
+        Thread.sleep(1500)
     }
 
     /** The middle of the screen, where the picture is. */

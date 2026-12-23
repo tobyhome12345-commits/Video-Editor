@@ -94,7 +94,6 @@ jobs:
 
   publish:
     needs: [build, device-test]
-    if: false # temporary, while checking a colour mismatch
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
