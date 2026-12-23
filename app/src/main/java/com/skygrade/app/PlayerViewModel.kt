@@ -140,6 +140,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         .apply {
             setVideoEffects(listOf(GradeEffect(grade)))
             addListener(Events())
+            addAnalyticsListener(androidx.media3.exoplayer.util.EventLogger("SkyGradeTest"))
         }
 
     init {
