@@ -130,12 +130,15 @@ class LutTest : DeviceTest() {
         setSplit(1f)
         val original = picture()
         setSplit(0f)
-        assertTrue(difference(original, picture(), 0.02f, 0.98f) > 15)
+        val last = picture()
+        assertTrue(difference(original, last, 0.02f, 0.98f) > 15)
 
         // If the video pipeline breaks, the app quietly starts again from the same spot with the same look.
         vm { it.pause(); it.scrubTo(2_000); it.endScrub() }
         Thread.sleep(1500)
-        waitForPicture("graded frame at 2 seconds") { difference(original, it, 0.02f, 0.98f) > 15 }
+        // Wait for the new frame itself, as the last one stays on a slow emulator's screen for a while.
+        waitForPicture("graded frame at 2 seconds") { difference(original, it, 0.02f, 0.98f) > 15 && difference(last, it) > 1.5 }
+        Thread.sleep(500)
         val whole = picture()
         val broken = vm { it.player }
         vm { it.player.createMessage { _, _ -> throw IllegalStateException("Test glitch") }.send() }

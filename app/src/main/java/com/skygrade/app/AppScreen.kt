@@ -33,6 +33,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -140,6 +142,10 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
         StabBar(state.gyro, stab, modifier, vm::toggleStabilise, vm::setStab, { advancedOpen = true }) { adjusting = it }
     }
 
+    // How much room the bars take. Kept while they're hidden, so the picture doesn't jump.
+    var topBar by remember(landscape) { mutableIntStateOf(0) }
+    var bottomBar by remember(landscape) { mutableIntStateOf(0) }
+
     // In landscape the controls sit on top of the picture, so get them out of the way.
     LaunchedEffect(controls, state.playing, busy, landscape, luts.active, adjust, stab.settings, stab.on) {
         if (landscape && controls && state.playing && !busy) {
@@ -158,7 +164,12 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
         contentAlignment = Alignment.Center,
     ) {
         if (state.error == null) {
-            Box(Modifier.aspectRatio(state.aspect, matchHeightConstraintsFirst = landscape)) {
+            Box(Modifier.layout { measurable, constraints ->
+                val picture = measurable.measure(constraints)
+                layout(picture.width, picture.height) {
+                    picture.place(0, if (landscape) 0 else clearOfBars(picture.height, constraints.maxHeight, topBar, bottomBar))
+                }
+            }.aspectRatio(state.aspect, matchHeightConstraintsFirst = landscape)) {
                 VideoSurface(vm, Modifier.fillMaxSize())
                 if ((luts.active != null || adjust.active) && !state.hdr && !state.loading) {
                     CompareSlider(vm, showLabels = showControls, onDragging = { comparing = it })
@@ -171,16 +182,21 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
 
         // There's no room for both the title and an error card in landscape.
         val showTitle = showControls && !(landscape && state.error != null)
-        AnimatedVisibility(showTitle, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(showTitle, Modifier.align(Alignment.TopCenter).onSizeChanged { if (it.height > 0) topBar = it.height }, enter = fadeIn(), exit = fadeOut()) {
             // There's more room up here in landscape.
             TopBar(state, vm::close, vm::startExport) { if (landscape) stabBar(Modifier.width(430.dp)) }
         }
         AnimatedVisibility(
-            showControls && state.error == null, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut(),
+            showControls && state.error == null,
+            Modifier.align(Alignment.BottomCenter).onSizeChanged { if (it.height > 0) bottomBar = it.height }, enter = fadeIn(), exit = fadeOut(),
         ) {
             Transport(vm, state, landscape, {
                 if (!landscape) {
                     stabBar(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp))
+                    if (stab.on && stab.result?.aligned == false && stab.settings.gyroDelayMs == 0) Text(
+                        "Looks shakier? This camera needs its gyro timing set in Advanced.",
+                        Modifier.fillMaxWidth().padding(horizontal = 24.dp), color = Mist, fontSize = 13.sp,
+                    )
                     Spacer(Modifier.height(10.dp))
                 }
                 LutBar(luts, state.hdr, vm::selectLut, importLuts) { libraryOpen = true }
@@ -198,6 +214,13 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
         luts.problem?.let { LutProblemDialog(it, vm::dismissLutProblem) }
         export?.let { ExportOverlay(it, state.details, vm::cancelExport, vm::dismissExport, vm::startExport) }
     }
+}
+
+/** How far to move a centred picture so the bars don't cover it, or cover as little as possible. */
+private fun clearOfBars(picture: Int, screen: Int, top: Int, bottom: Int): Int {
+    val centred = (screen - picture) / 2
+    val room = screen - top - bottom
+    return (if (picture <= room) top + (room - picture) / 2 else minOf(centred, top)) - centred
 }
 
 @Composable

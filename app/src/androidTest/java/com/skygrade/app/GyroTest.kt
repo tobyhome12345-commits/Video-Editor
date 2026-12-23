@@ -83,6 +83,10 @@ class GyroTest : DeviceTest() {
         shot("25_lens")
         find(lens).click()
         waitForPath()
+        // This old camera's gyro runs 35 ms off its video, which made the picture shakier, so the app points to the fix.
+        find(By.textContains("gyro timing"))
+        vm { it.setStab(it.stab.value.settings.copy(gyroDelayMs = -35)) }
+        waitForPath()
         Thread.sleep(3000)
         val steady = picture()
         shot("26_stabilised")

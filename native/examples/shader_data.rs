@@ -1,41 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Writes what the shader gets for some frames, and where Gyroflow's own code says each pixel should come from, so
 //! tools/check_shader.mjs can compare the two: shader_data <clip> <out dir> [lens id]
-use nalgebra::Vector2;
-use gyroflow_core::stabilization::{ KernelParams, Stabilization, distortion_models::DistortionModel };
+mod common;
+use common::{ bytes, expected };
 use serde_json::json;
 use skygrade_stab::{ Clip, HEADER, Settings, lens_functions, search_lenses };
 
 const W: usize = 96;
 const H: usize = 54;
-
-/// The same sum Gyroflow does on the processor, from the numbers the shader gets.
-fn expected(data: &[f32], rows: usize, lens: &str, digital: Option<&str>) -> Vec<f32> {
-    let lens = DistortionModel::from_name(lens);
-    let digital = digital.map(DistortionModel::from_name);
-    let mut p = KernelParams {
-        width: data[0] as i32, height: data[1] as i32, output_width: data[2] as i32, output_height: data[3] as i32,
-        f: [data[4], data[5]], c: [data[6], data[7]], fov: data[8], field_limit: data[9],
-        input_horizontal_stretch: data[10], input_vertical_stretch: data[11], translation2d: [data[12], data[13]],
-        output_projection: data[14] as i32, flags: data[15] as i32, matrix_count: rows as i32,
-        k: data[20..44].try_into().unwrap(), digital_lens_params: data[44..60].try_into().unwrap(),
-        lens_correction_amount: 1.0, light_refraction_coefficient: 1.0, ..Default::default()
-    };
-    p.source_rect = [0, 0, p.width, p.height];
-    p.output_rect = [0, 0, p.output_width, p.output_height];
-    let matrices: Vec<[f32; 16]> = data[HEADER..].chunks_exact(16).take(rows).map(|x| x.try_into().unwrap()).collect();
-    let (ow, oh) = (p.output_width as f32, p.output_height as f32);
-    let centre = Vector2::new(ow / 2.0, oh / 2.0);
-    let stretch = if p.input_horizontal_stretch > 0.01 { 1.0 / p.input_horizontal_stretch } else { 1.0 };
-    let f = Vector2::new(data[4] * stretch / data[8], data[5] * stretch / data[8]);
-    (0..W * H).flat_map(|i| {
-        let at = Vector2::new(((i % W) as f32 + 0.5) / W as f32 * ow, ((i / W) as f32 + 0.5) / H as f32 * oh);
-        Stabilization::undistort_coord(at, &p, &matrices, &lens, digital.as_ref(), &[], &centre, &f)
-            .map_or([-1.0, -1.0], |uv| [uv.x / data[0], uv.y / data[1]])
-    }).collect()
-}
-
-fn bytes(v: &[f32]) -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -114,7 +86,7 @@ fn main() {
     let list: Vec<_> = frames.iter().map(|(name, lens, digital, data, rows)| {
         let file = name.replace('+', "_");
         std::fs::write(format!("{out}/{file}.in"), bytes(data)).unwrap();
-        std::fs::write(format!("{out}/{file}.want"), bytes(&expected(data, *rows, lens, digital.as_deref()))).unwrap();
+        std::fs::write(format!("{out}/{file}.want"), bytes(&expected(data, *rows, lens, digital.as_deref(), (W, H)))).unwrap();
         json!({ "name": name, "file": file, "rows": rows, "functions": lens_functions(lens, digital.as_deref()) })
     }).collect();
     std::fs::write(format!("{out}/frames.json"), json!({ "w": W, "h": H, "frames": list }).to_string()).unwrap();

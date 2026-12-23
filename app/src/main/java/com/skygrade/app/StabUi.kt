@@ -125,7 +125,7 @@ private fun NoGyroDialog(problem: String?, onClose: () -> Unit) = AlertDialog(
                 "Copy the original file too. Sending a video through a chat app or editing it usually removes gyro data.")
             if (problem != null) {
                 Spacer(Modifier.height(12.dp))
-                Text(problem, color = Mist, fontSize = 12.sp)
+                Text("Technical detail: $problem", color = Mist, fontSize = 12.sp)
             }
         }
     },

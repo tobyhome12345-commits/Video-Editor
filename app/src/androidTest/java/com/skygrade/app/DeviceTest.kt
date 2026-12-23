@@ -5,6 +5,10 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import androidx.core.view.children
 import androidx.media3.common.Player
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -126,11 +130,17 @@ abstract class DeviceTest {
         difference(it, Bitmap.createBitmap(it.width, it.height, Bitmap.Config.ARGB_8888)) > 25
     }
 
-    /** The middle of the screen, where the picture is. */
+    /** The middle of the picture, over the full width of the screen. */
     protected fun picture(): Bitmap {
         val full = instrumentation.uiAutomation.takeScreenshot()
         val h = full.width / 4
-        return Bitmap.createBitmap(full, 0, full.height / 2 - h, full.width, h * 2).copy(Bitmap.Config.ARGB_8888, false)
+        var middle = full.height / 2
+        scenario.onActivity { activity ->
+            fun find(view: View): SurfaceView? = view as? SurfaceView ?: (view as? ViewGroup)?.children?.firstNotNullOfOrNull(::find)
+            find(activity.window.decorView)?.let { middle = IntArray(2).apply(it::getLocationOnScreen)[1] + it.height / 2 }
+        }
+        val top = (middle - h).coerceIn(0, maxOf(0, full.height - h * 2))
+        return Bitmap.createBitmap(full, 0, top, full.width, h * 2).copy(Bitmap.Config.ARGB_8888, false)
     }
 
     protected fun difference(a: Bitmap, b: Bitmap): Double {
