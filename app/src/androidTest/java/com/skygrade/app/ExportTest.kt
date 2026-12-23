@@ -100,7 +100,9 @@ class ExportTest : DeviceTest() {
         val video = new.getValue("video")
         assertEquals(setOf(1080, 1920), setOf(video.format.getInteger(MediaFormat.KEY_WIDTH), video.format.getInteger(MediaFormat.KEY_HEIGHT)))
         val expectedFrames = trim.length * 29.97 / 1000
-        assertTrue("${video.samples} frames, expected $expectedFrames", abs(video.samples - expectedFrames) <= 2)
+        // This clip stores some frames after later ones they depend on (B-frames), and Media3 stops reading at the first
+        // frame past the end, so up to 2 can be missing there. One more for where the trim falls between two frames.
+        assertTrue("${video.samples} frames, expected $expectedFrames", expectedFrames - video.samples in -1.0..3.0)
         assertTrue("length ${duration(saved)}, expected ${trim.length}", abs(duration(saved) - trim.length) < 120)
         assertEquals(old.getValue("audio").format.getString(MediaFormat.KEY_MIME), new.getValue("audio").format.getString(MediaFormat.KEY_MIME))
         for (key in listOf(MediaFormat.KEY_SAMPLE_RATE, MediaFormat.KEY_CHANNEL_COUNT))

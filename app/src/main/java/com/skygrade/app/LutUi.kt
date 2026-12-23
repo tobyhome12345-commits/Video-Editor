@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skygrade.app.grade.LutEntry
 import com.skygrade.app.grade.LutPreviews
+import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -160,15 +161,18 @@ fun LutBar(
     }
     val list = rememberLazyListState()
     LaunchedEffect(luts.active?.id, luts.library) {
-        val i = luts.library.indexOfFirst { it.id == luts.active?.id }
         // "No LUT" comes before the first LUT.
-        if (i >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == i + 1 && it.offset >= 0 }) list.animateScrollToItem(i)
+        val index = luts.library.indexOfFirst { it.id == luts.active?.id } + 1
+        val view = snapshotFlow { list.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
+        val whole = view.visibleItemsInfo.any { it.index == index && it.offset >= 0 && it.offset + it.size <= view.viewportEndOffset }
+        // In the middle, so the looks on both sides peek out.
+        if (!whole) list.animateScrollToItem(index, (view.visibleItemsInfo[0].size - view.viewportEndOffset) / 2)
     }
     Row(Modifier.fillMaxWidth().padding(start = 24.dp), verticalAlignment = Alignment.CenterVertically) {
         // Stays put while the looks scroll, so the library is always one tap away.
         if (luts.library.isEmpty()) Chip("Import a LUT", R.drawable.ic_add, busy = luts.busy, onClick = onImport)
         else {
-            Chip("LUT library", R.drawable.ic_library, busy = luts.busy, onClick = onLibrary)
+            LibraryButton(luts.busy, landscape, onLibrary)
             LazyRow(
                 Modifier.weight(1f), list,
                 contentPadding = PaddingValues(start = 8.dp, end = 24.dp),
@@ -179,6 +183,23 @@ fun LutBar(
                 items(luts.library, { it.id }) { lut -> LutCard(lut.name, lut, previews, landscape, luts.active?.id == lut.id) { onSelect(lut) } }
             }
         }
+    }
+}
+
+/** As tall as the cards next to it, and narrow to leave them room. */
+@Composable
+private fun LibraryButton(busy: Boolean, landscape: Boolean, onClick: () -> Unit) {
+    val touch = remember { MutableInteractionSource() }
+    Column(
+        Modifier.height(if (landscape) 62.dp else 80.dp).pressable(touch).clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF2A2D32).copy(alpha = 0.85f))
+            .clickable(touch, ripple(), enabled = !busy, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp),
+        Arrangement.spacedBy(if (landscape) 2.dp else 6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+    ) {
+        if (busy) CircularProgressIndicator(Modifier.size(24.dp).padding(2.dp), color = Amber, strokeWidth = 2.dp)
+        else Icon(painterResource(R.drawable.ic_library), null, Modifier.size(24.dp), tint = Color.White)
+        Text("LUT library", color = Color.White, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

@@ -102,13 +102,14 @@ class LutTest : DeviceTest() {
             for (c in 0..2) off = maxOf(off, kotlin.math.abs(want[c] - got[c]))
         }
         assertTrue("preview is off by $off", off < 0.01f)
-        waitUntil("all previews made") { vm { v -> v.luts.value.library.take(2).all { previews.readyNow(it) != null } } }
+        waitUntil("preview on screen") { vm { v -> previews.readyNow(v.luts.value.library.first()) } != null }
         Thread.sleep(1000)
         shot("16_preview_cards")
         assertNull("only looking so far", vm { it.luts.value.active })
         find(By.text("LUT library")).click()
         find(By.text("Straight from the camera"))
-        Thread.sleep(4000)
+        waitUntil("all previews made") { vm { v -> v.luts.value.library.all { previews.readyNow(it) != null } } }
+        Thread.sleep(1000)
         shot("17_preview_library")
         find(By.text("SkyGrade-Vibrant-Golden")).click()
         waitUntil("picked") { vm { it.luts.value.active?.name } == "SkyGrade-Vibrant-Golden" }

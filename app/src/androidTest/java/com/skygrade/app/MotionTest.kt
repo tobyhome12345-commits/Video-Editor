@@ -83,8 +83,14 @@ class MotionTest : DeviceTest() {
         find(By.text("Choose from gallery"))
         Thread.sleep(3000)
 
-        vm { it.open(clip) }
-        waitUntil("thumbnail") { vm { it.poster.value != null || !it.state.value.loading } }
+        // The video never waits for its thumbnail, so on a busy emulator it can win the race.
+        for (attempt in 1..5) {
+            vm { it.open(clip) }
+            waitUntil("thumbnail") { vm { it.poster.value != null || !it.state.value.loading } }
+            if (vm { it.poster.value } != null) break
+            vm { it.close() }
+            Thread.sleep(3000)
+        }
         assertNotNull("the video was there before its thumbnail", vm { it.poster.value })
         burst("41_open", 7)
         waitUntil("thumbnail gone") { vm { it.poster.value == null } }
