@@ -2833,7 +2833,10 @@ dependencies = [
  "gyroflow-core",
  "jni 0.22.5",
  "libc",
+ "nalgebra 0.34.2",
  "ndk-context",
+ "parking_lot 0.13.0",
+ "serde",
  "serde_json",
 ]
 

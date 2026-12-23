@@ -33,6 +33,7 @@ abstract class DeviceTest {
         Configurator.getInstance().waitForIdleTimeout = 0
         device.setOrientationNatural()
         File(context.filesDir, "luts").deleteRecursively()
+        context.getSharedPreferences("stabilise", android.content.Context.MODE_PRIVATE).edit().clear().commit()
         scenario = ActivityScenario.launch(MainActivity::class.java)
         find(By.text("Choose from gallery"))
     }

@@ -33,7 +33,8 @@ import androidx.compose.ui.unit.sp
 
 sealed interface ExportState {
     data class Running(val progress: Float) : ExportState
-    data class Done(val video: Uri) : ExportState
+    /** [colour] says how it was saved, for clips where that matters. */
+    data class Done(val video: Uri, val colour: String? = null) : ExportState
     data class Failed(val error: ClipError) : ExportState
 }
 
@@ -54,7 +55,7 @@ fun ExportOverlay(export: ExportState, details: String, onCancel: () -> Unit, on
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (export is ExportState.Running) Running(export.progress, details, onCancel)
-            else if (export is ExportState.Done) Done(export.video, onDismiss)
+            else if (export is ExportState.Done) Done(export, onDismiss)
         }
     }
 }
@@ -80,7 +81,7 @@ private fun Running(progress: Float, details: String, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun Done(video: Uri, onDismiss: () -> Unit) {
+private fun Done(export: ExportState.Done, onDismiss: () -> Unit) {
     val context = LocalContext.current
     Box(Modifier.size(64.dp).background(Amber, CircleShape), Alignment.Center) {
         Icon(painterResource(R.drawable.ic_check), null, Modifier.size(36.dp), tint = Ink)
@@ -88,13 +89,13 @@ private fun Done(video: Uri, onDismiss: () -> Unit) {
     Spacer(Modifier.height(18.dp))
     Text("Saved to your gallery", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
     Spacer(Modifier.height(6.dp))
-    Text("It's in the SkyGrade album. Your original video hasn't changed.",
+    Text(listOfNotNull("It's in the SkyGrade album.", export.colour, "Your original video hasn't changed.").joinToString(" "),
         color = Mist, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
     Spacer(Modifier.height(24.dp))
     val button = Modifier.fillMaxWidth().height(52.dp)
-    Button({ context.watch(video) }, button, shape = RoundedCornerShape(16.dp)) { Text("Watch it") }
+    Button({ context.watch(export.video) }, button, shape = RoundedCornerShape(16.dp)) { Text("Watch it") }
     Spacer(Modifier.height(10.dp))
-    FilledTonalButton({ context.share(video) }, button, shape = RoundedCornerShape(16.dp),
+    FilledTonalButton({ context.share(export.video) }, button, shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.filledTonalButtonColors(Color.White.copy(alpha = 0.1f), Color.White)) { Text("Share") }
     Spacer(Modifier.height(4.dp))
     TextButton(onDismiss, Modifier.height(48.dp)) { Text("Keep editing") }

@@ -8,7 +8,7 @@ Colour grading for D-Log drone footage, right on the phone and fully offline. Ko
 - [x] Step 2: LUT library and before/after preview
 - [x] Step 3: LUT strength, exposure, contrast and saturation
 - [x] Step 4: trim and export
-- [ ] Step 5: built-in stabilisation (in progress: the app can tell whether a clip has gyro data)
+- [x] Step 5: built-in stabilisation with Gyroflow
 
 ## Starter LUT
 
@@ -22,6 +22,10 @@ Every push runs `.github/workflows/android.yml`: build and unit tests, then on-d
 
 `native/` is the stabiliser: a small Rust library on top of [Gyroflow](https://github.com/gyroflow/gyroflow)'s `gyroflow-core` and [telemetry-parser](https://github.com/AdrianEddy/telemetry-parser). `tools/build_native.sh arm64-v8a x86_64` builds it, and has to run before Gradle. It needs Rust and the Android NDK. `tools/get_gyro_clip.sh` fetches the GoPro clip that the gyro test uses.
 
+Steadying happens in the same shader as the grading (`grade/StabShader.kt` and `grade/GradeEffect.kt`), before it, with Gyroflow's own lens code from `native/src/lens/`. To compare the shader with Gyroflow's own calculation, run `cargo run --release --example shader_data -- clip.mp4 out` in `native/` and then `node tools/check_shader.mjs native/out`. Not included yet: the extra per-frame lens correction that some Sony cameras store.
+
+`tools/make_licences.py` refreshes the licences on the credits screen. Run it after changing `native/Cargo.toml`.
+
 ## Licence
 
-SkyGrade is free software under the GNU General Public License, version 3 or later. See [LICENSE](LICENSE). It contains `gyroflow-core`, copyright Adrian Eddy and the Gyroflow contributors, under GPLv3 or later with an app store exception, unchanged from commit [0534e6aa](https://github.com/gyroflow/gyroflow/tree/0534e6aa909246e1d36069886085db9811af0dc9).
+SkyGrade is free software under the GNU General Public License, version 3 or later. See [LICENSE](LICENSE). It contains `gyroflow-core`, copyright Adrian Eddy and the Gyroflow contributors, under GPLv3 or later with an app store exception, unchanged from commit [0534e6aa](https://github.com/gyroflow/gyroflow/tree/0534e6aa909246e1d36069886085db9811af0dc9). The shader and the files in `native/src/lens/` come from Gyroflow too, with small changes noted in them.

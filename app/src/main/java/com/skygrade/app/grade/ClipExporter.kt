@@ -2,6 +2,9 @@ package com.skygrade.app.grade
 
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaCodecInfo.CodecProfileLevel
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.metrics.LogSessionId
 import android.net.Uri
 import android.os.Environment
@@ -20,6 +23,7 @@ import androidx.media3.transformer.DefaultDecoderFactory
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
+import androidx.media3.transformer.EncoderUtil
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
@@ -44,6 +48,13 @@ data class Trim(val start: Long, val end: Long) {
 
 class NotEnoughSpaceException(val neededBytes: Long) : IOException("Not enough space")
 
+/** A finished export. [tenBit] says what's really in the file. */
+data class SavedVideo(val uri: Uri, val tenBit: Boolean)
+
+/** Whether a clip has 10 bits per colour, like D-Log M recordings. */
+fun Format.isTenBit(): Boolean = (colorInfo?.lumaBitdepth ?: 0) >= 10 ||
+    sampleMimeType == MimeTypes.VIDEO_H265 && codecs?.split('.')?.getOrNull(1)?.trimStart('A', 'B', 'C') == "2"
+
 /**
  * Saves a graded copy of a clip to the gallery. The original is only ever read.
  *
@@ -54,7 +65,7 @@ class ClipExporter(private val context: Context) {
     /** Call from the main thread. Cancelling the coroutine stops the export and removes the unfinished file. */
     suspend fun export(
         source: Uri, name: String, format: Format, durationMs: Long, trim: Trim?, look: GradeSettings, onProgress: (Float) -> Unit,
-    ): Uri {
+    ): SavedVideo {
         val length = trim?.length ?: durationMs
         val bitrate = bitrate(source, format, durationMs)
         withContext(Dispatchers.IO) {
@@ -65,11 +76,21 @@ class ClipExporter(private val context: Context) {
         try {
             // Android lets an app write straight to its own gallery files, so a big clip never needs space for two copies.
             val path = withContext(Dispatchers.IO) { pathOf(target) }
-            val result = transform(source, trim, look, bitrate, path, onProgress)
+            look.strict = true
+            look.startUs = (trim?.start ?: 0) * 1000
+            val tenBitLevel = withContext(Dispatchers.IO) { tenBitLevel(format) }
+            val result = try {
+                transform(source, trim, look, bitrate, tenBitLevel, path, onProgress)
+            } catch (e: ExportException) {
+                if (tenBitLevel == null) throw e
+                // The phone said it could save 10 bits, but then couldn't. A video in 8 bits beats no video.
+                Log.w("SkyGrade", "10-bit export failed, trying 8-bit", e)
+                transform(source, trim, look, bitrate, null, path, onProgress)
+            }
             Log.i("SkyGrade", "Exported ${result.width}x${result.height}, ${result.videoFrameCount} frames, " +
                 "${result.averageVideoBitrate} bps with ${result.videoEncoderName}")
             withContext(Dispatchers.IO) { show(target) }
-            return target
+            return SavedVideo(target, withContext(Dispatchers.IO) { savedInTenBit(target) })
         } catch (e: Throwable) {
             withContext(NonCancellable + Dispatchers.IO) { runCatching { context.contentResolver.delete(target, null, null) } }
             throw e
@@ -77,7 +98,7 @@ class ClipExporter(private val context: Context) {
     }
 
     private suspend fun transform(
-        source: Uri, trim: Trim?, look: GradeSettings, bitrate: Int, path: String, onProgress: (Float) -> Unit,
+        source: Uri, trim: Trim?, look: GradeSettings, bitrate: Int, tenBitLevel: Int?, path: String, onProgress: (Float) -> Unit,
     ): ExportResult = coroutineScope {
         val item = MediaItem.Builder().setUri(source).apply {
             if (trim != null) setClippingConfiguration(
@@ -86,9 +107,9 @@ class ClipExporter(private val context: Context) {
         val edited = EditedMediaItem.Builder(item).setEffects(Effects(emptyList(), listOf(GradeEffect(look)))).build()
         val decoders = DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build()
         val transformer = Transformer.Builder(context)
-            .setVideoFrameProcessorFactory(GradeFrameProcessorFactory(canRedraw = false))
+            .setVideoFrameProcessorFactory(GradeFrameProcessorFactory(canRedraw = false, tenBitOutput = tenBitLevel != null))
             .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, decoders, Clock.DEFAULT, /* logSessionId= */ null))
-            .setEncoderFactory(SameSizeEncoderFactory(context, bitrate))
+            .setEncoderFactory(SameSizeEncoderFactory(context, bitrate, tenBitLevel))
             .build()
         val progress = launch {
             val holder = ProgressHolder()
@@ -112,6 +133,29 @@ class ClipExporter(private val context: Context) {
             transformer.cancel()
         }
     }
+
+    /** The best 10-bit HEVC level for saving [format], or null if the clip or the phone only does 8 bits. */
+    private fun tenBitLevel(format: Format): Int? {
+        if (!format.isTenBit() || ColorInfo.isTransferHdr(format.colorInfo) || !gpuGivesTenBit()) return null
+        return EncoderUtil.getSupportedEncoders(MimeTypes.VIDEO_H265)
+            .filter { EncoderUtil.isSizeSupported(it, MimeTypes.VIDEO_H265, format.width, format.height) }
+            .map { EncoderUtil.findHighestSupportedEncodingLevel(it, MimeTypes.VIDEO_H265, CodecProfileLevel.HEVCProfileMain10) }
+            .filter { it != EncoderUtil.LEVEL_UNSET }.maxOrNull()
+    }
+
+    /** Looks inside the finished file, rather than trusting that the encoder did as it was told. */
+    private fun savedInTenBit(video: Uri): Boolean = runCatching {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(context, video, null)
+            (0 until extractor.trackCount).map(extractor::getTrackFormat).any {
+                it.getString(MediaFormat.KEY_MIME) == MimeTypes.VIDEO_H265 &&
+                    it.getInteger(MediaFormat.KEY_PROFILE, 0) == CodecProfileLevel.HEVCProfileMain10
+            }
+        } finally {
+            extractor.release()
+        }
+    }.getOrDefault(false)
 
     /** At least as much data per second as the original, so the copy doesn't lose detail. */
     private suspend fun bitrate(source: Uri, format: Format, durationMs: Long): Int {
@@ -155,9 +199,11 @@ class ClipExporter(private val context: Context) {
  * Media3 can quietly shrink a video that the phone's encoder finds too big. This tries the other codec
  * instead, and fails if neither can keep the original size.
  */
-private class SameSizeEncoderFactory(context: Context, bitrate: Int) : Codec.EncoderFactory {
+private class SameSizeEncoderFactory(context: Context, bitrate: Int, private val tenBitLevel: Int?) : Codec.EncoderFactory {
     private val base = DefaultEncoderFactory.Builder(context)
-        .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+        .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).apply {
+            if (tenBitLevel != null) setEncodingProfileLevel(CodecProfileLevel.HEVCProfileMain10, tenBitLevel)
+        }.build())
         .build()
 
     override fun createForAudioEncoding(format: Format, logSessionId: LogSessionId?): Codec =
@@ -166,7 +212,7 @@ private class SameSizeEncoderFactory(context: Context, bitrate: Int) : Codec.Enc
     override fun createForVideoEncoding(format: Format, logSessionId: LogSessionId?): Codec {
         val hdr = ColorInfo.isTransferHdr(format.colorInfo)
         val codecs = when {
-            hdr -> listOf(MimeTypes.VIDEO_H265)
+            hdr || tenBitLevel != null -> listOf(MimeTypes.VIDEO_H265)
             format.sampleMimeType == MimeTypes.VIDEO_H264 -> listOf(MimeTypes.VIDEO_H264, MimeTypes.VIDEO_H265)
             else -> listOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_H264)
         }

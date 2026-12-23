@@ -5,11 +5,14 @@ import android.net.Uri
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 
 /** What Gyroflow's engine found in a clip. */
 data class GyroInfo(
     val found: Boolean,
+    /** Steadies this clip. Only there if gyro data was found. */
+    val stabiliser: Stabiliser? = null,
     /** The camera, for example "GoPro HERO6 Black". */
     val camera: String? = null,
     /** Raw gyro readings, or the direction readings that DJI cameras save instead. */
@@ -25,7 +28,11 @@ data class GyroInfo(
 /** Kotlin's side of native/src/android.rs. */
 internal object GyroNative {
     @JvmStatic external fun init(context: Context)
-    @JvmStatic external fun probe(fd: Int, name: String, points: Int): String
+    @JvmStatic external fun open(fd: Int, name: String, points: Int): String
+    @JvmStatic external fun configure(id: Long, settings: String): String
+    @JvmStatic external fun frame(id: Long, timeUs: Long, buffer: ByteBuffer): Int
+    @JvmStatic external fun lenses(id: Long, text: String): String
+    @JvmStatic external fun close(id: Long)
 
     private var ready = false
 
@@ -39,13 +46,13 @@ internal object GyroNative {
 
 class GyroReader(private val context: Context) {
 
-    /** Reads the whole clip's gyro data, so call it off the main thread. Any problem counts as "no gyro data". */
+    /** Reads the whole clip's gyro data, so call it off the main thread. Any problem counts as "no gyro data". Close the stabiliser when done. */
     fun read(uri: Uri, fileName: String, chartPoints: Int = 0): GyroInfo = try {
         GyroNative.load(context)
         // Gyroflow remembers clips by name, and picked files can share a name, so the address goes in front.
         val id = MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray()).take(8).joinToString("") { "%02x".format(it) }
         val json = context.contentResolver.openFileDescriptor(uri, "r")!!.use {
-            GyroNative.probe(it.fd, "/$id/$fileName", chartPoints)
+            GyroNative.open(it.fd, "/$id/$fileName", chartPoints)
         }
         parse(JSONObject(json))
     } catch (e: Exception) {
@@ -62,7 +69,8 @@ class GyroReader(private val context: Context) {
     private fun parse(json: JSONObject): GyroInfo {
         val gyro = json.optInt("gyroReadings")
         return GyroInfo(
-            found = json.getBoolean("hasMotion"),
+            found = json.has("id"),
+            stabiliser = if (json.has("id")) Stabiliser(json.getLong("id")) else null,
             camera = json.optString("source").trim().takeUnless { it.isEmpty() || json.isNull("source") },
             readings = if (gyro > 0) gyro else json.optInt("orientationReadings"),
             spanMs = json.optDouble("spanMs", 0.0),

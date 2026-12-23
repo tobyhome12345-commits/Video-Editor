@@ -2,8 +2,11 @@ package com.skygrade.app.grade
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.opengl.EGL14
+import android.opengl.EGLConfig
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
+import android.opengl.EGLSurface
 import android.opengl.GLES30
 import android.os.Handler
 import androidx.media3.common.ColorInfo
@@ -29,17 +32,30 @@ import java.util.concurrent.Executor
  *
  * Media3 stores SDR frames, which includes D-Log, in 8-bit textures. A LUT stretches log footage a
  * lot, so rounding to 8 bits first would leave visible bands in skies. RGB10_A2 takes the same memory.
+ *
+ * With [tenBitOutput] the finished frames go to the video encoder in 10 bits too.
  */
-class TenBitGlObjectsProvider(private val base: DefaultGlObjectsProvider = DefaultGlObjectsProvider()) :
-    GlObjectsProvider by base {
+class TenBitGlObjectsProvider(
+    private val tenBitOutput: Boolean = false, private val base: DefaultGlObjectsProvider = DefaultGlObjectsProvider(),
+) : GlObjectsProvider by base {
 
     private var useTenBit = false
 
     override fun createEglContext(eglDisplay: EGLDisplay, openGlVersion: Int, configAttributes: IntArray): EGLContext {
-        val context = base.createEglContext(eglDisplay, openGlVersion, configAttributes)
+        val wanted = if (tenBitOutput && openGlVersion >= 3) GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_1010102 else configAttributes
+        val context = base.createEglContext(eglDisplay, openGlVersion, wanted)
         // HDR frames already use 16-bit textures, so leave those alone.
         useTenBit = openGlVersion >= 3 && !configAttributes.contentEquals(GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_1010102)
         return context
+    }
+
+    override fun createEglSurface(display: EGLDisplay, surface: Any, colorTransfer: Int, isEncoderInputSurface: Boolean): EGLSurface {
+        if (!tenBitOutput || !useTenBit || !isEncoderInputSurface) return base.createEglSurface(display, surface, colorTransfer, isEncoderInputSurface)
+        // Media3 only asks for 10 bits when the video is HDR, and log footage isn't.
+        val config = checkNotNull(tenBitConfig(display)) { "No 10-bit surfaces" }
+        val made = EGL14.eglCreateWindowSurface(display, config, surface, intArrayOf(EGL14.EGL_NONE), 0)
+        GlUtil.checkEglException("Couldn't make a 10-bit surface")
+        return made
     }
 
     override fun createBuffersForTexture(texId: Int, width: Int, height: Int): GlTextureInfo {
@@ -53,13 +69,22 @@ class TenBitGlObjectsProvider(private val base: DefaultGlObjectsProvider = Defau
     }
 }
 
-/** Builds Media3's frame processor with 10-bit textures. Export will go through this too. */
-class GradeFrameProcessorFactory(private val canRedraw: Boolean) : VideoFrameProcessor.Factory {
+private fun tenBitConfig(display: EGLDisplay): EGLConfig? {
+    val found = arrayOfNulls<EGLConfig>(1)
+    EGL14.eglChooseConfig(display, GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_1010102, 0, found, 0, 1, IntArray(1), 0)
+    return found[0]
+}
+
+/** Whether the GPU can hand 10-bit frames to a video encoder. */
+fun gpuGivesTenBit(): Boolean = runCatching { tenBitConfig(GlUtil.getDefaultEglDisplay()) != null }.getOrDefault(false)
+
+/** Builds Media3's frame processor with 10-bit textures, for preview and export. */
+class GradeFrameProcessorFactory(private val canRedraw: Boolean, private val tenBitOutput: Boolean = false) : VideoFrameProcessor.Factory {
     override fun create(
         context: Context, debugViewProvider: DebugViewProvider, outputColorInfo: ColorInfo,
         renderFramesAutomatically: Boolean, listenerExecutor: Executor, listener: VideoFrameProcessor.Listener,
     ): VideoFrameProcessor = DefaultVideoFrameProcessor.Factory.Builder()
-        .setGlObjectsProvider(TenBitGlObjectsProvider())
+        .setGlObjectsProvider(TenBitGlObjectsProvider(tenBitOutput))
         .setEnableReplayableCache(canRedraw)
         .build()
         .create(context, debugViewProvider, outputColorInfo, renderFramesAutomatically, listenerExecutor, listener)

@@ -147,7 +147,7 @@ fun LutBar(luts: LutState, hdr: Boolean, onSelect: (LutEntry?) -> Unit, onImport
 }
 
 @Composable
-private fun Chip(text: String, icon: Int? = null, selected: Boolean = false, busy: Boolean = false, onClick: () -> Unit) {
+fun Chip(text: String, icon: Int? = null, selected: Boolean = false, busy: Boolean = false, onClick: () -> Unit) {
     val content = if (selected) Ink else Color.White
     Row(
         Modifier.height(44.dp).clip(CircleShape)
@@ -157,7 +157,7 @@ private fun Chip(text: String, icon: Int? = null, selected: Boolean = false, bus
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Amber, strokeWidth = 2.dp)
+        if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = if (selected) Ink else Amber, strokeWidth = 2.dp)
         else if (icon != null) Icon(painterResource(icon), null, Modifier.size(20.dp), tint = content)
         if (busy || icon != null) Spacer(Modifier.width(8.dp))
         Text(text, Modifier.widthIn(max = 180.dp), color = content, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)

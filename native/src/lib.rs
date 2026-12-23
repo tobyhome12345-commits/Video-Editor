@@ -8,6 +8,8 @@ use std::sync::{ Arc, atomic::AtomicBool };
 
 #[cfg(target_os = "android")]
 mod android;
+mod clip;
+pub use clip::{ Clip, HEADER, Settings, lens_functions, search_lenses };
 
 /// Reads a clip's motion data the same way Gyroflow does when a video is dropped on it.
 ///

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,8 +62,13 @@ fun AppScreen(vm: PlayerViewModel) {
     val pickGallery = { gallery.launch(PickVisualMediaRequest(PickVisualMedia.VideoOnly)) }
     val pickFiles = { files.launch(arrayOf("video/*")) }
 
+    var credits by rememberSaveable { mutableStateOf(false) }
+
     Box(Modifier.fillMaxSize().background(Ink)) {
-        if (state.uri == null) HomeScreen(pickGallery, pickFiles)
+        if (state.uri == null && credits) {
+            BackHandler { credits = false }
+            CreditsScreen { credits = false }
+        } else if (state.uri == null) HomeScreen(pickGallery, pickFiles) { credits = true }
         else {
             BackHandler(onBack = vm::close)
             PlayerScreen(vm, state)
@@ -71,7 +77,7 @@ fun AppScreen(vm: PlayerViewModel) {
 }
 
 @Composable
-private fun HomeScreen(onGallery: () -> Unit, onFiles: () -> Unit) {
+private fun HomeScreen(onGallery: () -> Unit, onFiles: () -> Unit, onCredits: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
@@ -97,7 +103,10 @@ private fun HomeScreen(onGallery: () -> Unit, onFiles: () -> Unit) {
         Spacer(Modifier.height(20.dp))
         Text("Your original video is never changed", fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f))
         Spacer(Modifier.height(28.dp))
-        Text("Gyro engine by Gyroflow  ·  Free software under GPLv3, with no warranty\ngithub.com/tobyhome12345-commits/Video-Editor",
+        TextButton(onCredits) {
+            Text("Credits and licences", fontSize = 13.sp, color = Color.White.copy(alpha = 0.8f))
+        }
+        Text("Stabilising by Gyroflow. Free software under GPLv3, with no warranty.",
             fontSize = 11.sp, lineHeight = 16.sp, color = Color.White.copy(alpha = 0.55f), textAlign = TextAlign.Center)
     }
 }
@@ -124,10 +133,15 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
     // LUT files have no type Android knows, so the picker has to show every file.
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), vm::importLuts)
     val importLuts = { picker.launch(arrayOf("*/*")) }
-    val busy = scrubbing || comparing || adjusting || libraryOpen || export != null
+    val stab by vm.stab.collectAsStateWithLifecycle()
+    var advancedOpen by remember { mutableStateOf(false) }
+    val busy = scrubbing || comparing || adjusting || libraryOpen || export != null || advancedOpen || stab.choosingLens
+    val stabBar = @Composable { modifier: Modifier ->
+        StabBar(state.gyro, stab, modifier, vm::toggleStabilise, vm::setStab, { advancedOpen = true }) { adjusting = it }
+    }
 
     // In landscape the controls sit on top of the picture, so get them out of the way.
-    LaunchedEffect(controls, state.playing, busy, landscape, luts.active, adjust) {
+    LaunchedEffect(controls, state.playing, busy, landscape, luts.active, adjust, stab.settings, stab.on) {
         if (landscape && controls && state.playing && !busy) {
             delay(3000)
             controls = false
@@ -158,12 +172,17 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
         // There's no room for both the title and an error card in landscape.
         val showTitle = showControls && !(landscape && state.error != null)
         AnimatedVisibility(showTitle, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
-            TopBar(state, vm::close, vm::startExport)
+            // There's more room up here in landscape.
+            TopBar(state, vm::close, vm::startExport) { if (landscape) stabBar(Modifier.width(430.dp)) }
         }
         AnimatedVisibility(
             showControls && state.error == null, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut(),
         ) {
             Transport(vm, state, landscape, {
+                if (!landscape) {
+                    stabBar(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp))
+                    Spacer(Modifier.height(10.dp))
+                }
                 LutBar(luts, state.hdr, vm::selectLut, importLuts) { libraryOpen = true }
                 Spacer(Modifier.height(if (landscape) 4.dp else 10.dp))
                 AdjustBar(
@@ -173,6 +192,9 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
             }) { scrubbing = it }
         }
         if (libraryOpen) LutLibrarySheet(luts, vm::selectLut, vm::deleteLut, importLuts) { libraryOpen = false }
+        if (advancedOpen) StabSheet(stab, vm::setStab, vm::chooseLens) { advancedOpen = false }
+        if (stab.choosingLens) LensSheet(state.gyro?.camera, stab.lenses, vm::searchLenses, vm::pickLens)
+        stab.problem?.let { StabProblemDialog(it, vm::dismissStabProblem) }
         luts.problem?.let { LutProblemDialog(it, vm::dismissLutProblem) }
         export?.let { ExportOverlay(it, state.details, vm::cancelExport, vm::dismissExport, vm::startExport) }
     }
@@ -204,7 +226,7 @@ private val barInsets
     @Composable get() = WindowInsets.safeDrawing
 
 @Composable
-private fun TopBar(state: PlayerState, onClose: () -> Unit, onExport: () -> Unit) {
+private fun TopBar(state: PlayerState, onClose: () -> Unit, onExport: () -> Unit, middle: @Composable () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -222,6 +244,7 @@ private fun TopBar(state: PlayerState, onClose: () -> Unit, onExport: () -> Unit
                 Text(if (it.found) "Gyro data found" else "No gyro data", color = if (it.found) Amber else Mist, fontSize = 13.sp)
             }
         }
+        if (state.error == null) middle()
         if (state.error == null && !state.loading) {
             Spacer(Modifier.width(12.dp))
             Button(onExport, Modifier.height(44.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {

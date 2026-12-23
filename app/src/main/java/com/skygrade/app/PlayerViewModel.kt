@@ -31,19 +31,28 @@ import com.skygrade.app.grade.GradeSettings
 import com.skygrade.app.grade.LutEntry
 import com.skygrade.app.grade.LutException
 import com.skygrade.app.grade.LutLibrary
+import com.skygrade.app.grade.Steady
 import com.skygrade.app.grade.Tool
 import com.skygrade.app.grade.Trim
+import com.skygrade.app.grade.isTenBit
 import com.skygrade.app.gyro.GyroInfo
 import com.skygrade.app.gyro.GyroReader
+import com.skygrade.app.gyro.Lens
+import com.skygrade.app.gyro.StabResult
+import com.skygrade.app.gyro.StabSettings
+import com.skygrade.app.gyro.StabStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -76,6 +85,22 @@ data class LutState(
     val problem: String? = null,
 )
 
+/** The Stabilise button and what's under Advanced. */
+data class StabState(
+    val on: Boolean = false,
+    val settings: StabSettings = StabSettings(),
+    /** Working out the camera path. */
+    val busy: Boolean = false,
+    /** How the clip is being steadied, or null if that hasn't been worked out. */
+    val result: StabResult? = null,
+    /** Waiting for the user to say which lens the clip was filmed with. */
+    val choosingLens: Boolean = false,
+    /** Lenses that match the search, or null while looking. */
+    val lenses: List<Lens>? = null,
+    /** Something went wrong, in words for the user. */
+    val problem: String? = null,
+)
+
 /** Owns the player, so rotating the phone never interrupts the clip. The source file is only ever read. */
 class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
 
@@ -102,6 +127,15 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     /** The part of the clip to keep, or null for all of it. */
     private val _trim = MutableStateFlow(saved.get<LongArray>(KEY_TRIM)?.let { Trim(it[0], it[1]) })
     val trim = _trim.asStateFlow()
+
+    private val stabStore = StabStore(app)
+    private val _stab = MutableStateFlow(StabState(settings = stabStore.settings))
+    val stab = _stab.asStateFlow()
+    private var stabJob: Job? = null
+    private var lensJob: Job? = null
+
+    /** One at a time and in order, so the last change always wins. */
+    private val stabLock = Mutex()
 
     /** Null when nothing is being exported. */
     private val _export = MutableStateFlow<ExportState?>(null)
@@ -169,6 +203,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     }
 
     private fun open(uri: Uri, startMs: Long, play: Boolean) {
+        forgetGyro()
         saved[KEY_URI] = uri
         videoFormat = null
         recoveries = 0
@@ -181,7 +216,13 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             val name = withContext(Dispatchers.IO) { displayName(uri) }
             _state.update { if (it.uri == uri) it.copy(name = name) else it }
             val gyro = withContext(Dispatchers.IO) { gyroReader.read(uri, fileName(uri) ?: "clip.mp4") }
-            _state.update { if (it.uri == uri) it.copy(gyro = gyro) else it }
+            if (released || _state.value.uri != uri || _state.value.gyro != null) {
+                gyro.stabiliser?.close()
+                return@launch
+            }
+            _state.update { it.copy(gyro = gyro) }
+            // On again for this clip if that's how the user left it, but without asking for a lens out of the blue.
+            if (gyro.found && stabStore.on) stabilise(ask = false)
         }
         player.setMediaItem(MediaItem.fromUri(uri), startMs)
         setPlaying(play)
@@ -194,6 +235,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     }
 
     fun close() {
+        forgetGyro()
         player.stop()
         player.clearMediaItems()
         saved.remove<Uri>(KEY_URI)
@@ -276,6 +318,96 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         saved[KEY_TRIM] = trim?.let { longArrayOf(it.start, it.end) }
     }
 
+    /** Lets go of the last clip's gyro data. */
+    private fun forgetGyro() {
+        stabJob?.cancel()
+        lensJob?.cancel()
+        grade.steady = null
+        _state.value.gyro?.stabiliser?.close()
+        _stab.value = StabState(settings = stabStore.settings)
+    }
+
+    fun toggleStabilise() {
+        if (_stab.value.on) {
+            stabJob?.cancel()
+            grade.steady = null
+            stabStore.on = false
+            _stab.update { it.copy(on = false, busy = false) }
+            redraw()
+        } else {
+            stabStore.on = true
+            stabilise(ask = true)
+        }
+    }
+
+    fun setStab(settings: StabSettings) {
+        stabStore.settings = settings
+        _stab.update { it.copy(settings = settings) }
+        if (_stab.value.on) stabilise(ask = false)
+    }
+
+    /** Works out the camera path in the background, and switches to it when it's ready. */
+    private fun stabilise(ask: Boolean) {
+        val gyro = _state.value.gyro
+        val stabiliser = gyro?.stabiliser ?: return
+        stabJob?.cancel()
+        _stab.update { it.copy(on = true, busy = true, problem = null) }
+        stabJob = viewModelScope.launch {
+            // A moving slider asks many times a second. Only the last one counts.
+            delay(40)
+            val result = stabLock.withLock {
+                ensureActive()
+                val settings = _stab.value.settings
+                withContext(Dispatchers.Default) { stabiliser.configure(settings, stabStore.lens(gyro.camera)) }
+            }
+            when {
+                result.needsLens -> {
+                    _stab.update { it.copy(on = false, busy = false, result = result) }
+                    if (ask) chooseLens()
+                }
+                result.problem != null -> {
+                    Log.e("SkyGrade", "Couldn't stabilise: ${result.problem}")
+                    grade.steady = null
+                    _stab.update { it.copy(on = false, busy = false, problem = result.problem) }
+                }
+                else -> {
+                    grade.steady = Steady(stabiliser, result.shader)
+                    _stab.update { it.copy(busy = false, result = result) }
+                }
+            }
+            redraw()
+        }
+    }
+
+    fun chooseLens() {
+        _stab.update { it.copy(choosingLens = true) }
+        // Start with this camera's lenses.
+        searchLenses(_state.value.gyro?.camera.orEmpty())
+    }
+
+    fun searchLenses(text: String) {
+        val stabiliser = _state.value.gyro?.stabiliser ?: return
+        lensJob?.cancel()
+        _stab.update { it.copy(lenses = null) }
+        lensJob = viewModelScope.launch {
+            delay(150)
+            val found = withContext(Dispatchers.Default) { stabiliser.lenses(text) }
+            _stab.update { it.copy(lenses = found) }
+        }
+    }
+
+    /** Null closes the list without a choice. */
+    fun pickLens(lens: Lens?) {
+        lensJob?.cancel()
+        _stab.update { it.copy(choosingLens = false, lenses = null) }
+        if (lens == null) return
+        stabStore.setLens(_state.value.gyro?.camera, lens.id)
+        stabStore.on = true
+        stabilise(ask = false)
+    }
+
+    fun dismissStabProblem() = _stab.update { it.copy(problem = null) }
+
     fun startExport() {
         val state = _state.value
         val format = videoFormat
@@ -287,18 +419,25 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             ExportService.start(app)
             try {
                 lutJob?.join()
+                stabJob?.join()
                 // A copy, so nothing can change the look halfway. The before side stays out of it.
                 val look = GradeSettings().also {
                     it.lut = grade.lut
                     it.adjustments = grade.adjustments
                     it.bypass = grade.bypass
+                    it.steady = grade.steady
+                    it.turn = grade.turn
                 }
                 // Phones have a limited number of 4K decoders, so lend the player's to the export.
                 player.stop()
-                val video = ClipExporter(app).export(state.uri, exportName(state.name), format, state.durationMs, _trim.value, look) {
+                val saved = ClipExporter(app).export(state.uri, exportName(state.name), format, state.durationMs, _trim.value, look) {
                     _export.value = ExportState.Running(it)
                 }
-                _export.value = ExportState.Done(video)
+                _export.value = ExportState.Done(saved.uri, when {
+                    grade.bypass || !format.isTenBit() -> null
+                    saved.tenBit -> "It kept its full 10-bit colour."
+                    else -> "This phone saved it with 8-bit colour."
+                })
             } catch (e: CancellationException) {
                 _export.value = null
                 throw e
@@ -528,6 +667,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 videoFormat = format
                 formatSupported = chosen.isTrackSupported(i)
                 grade.bypass = ColorInfo.isTransferHdr(format.colorInfo)
+                grade.turn = format.rotationDegrees
                 // With GPU effects on, Media3 doesn't report the video size, so take the shape from the track.
                 _state.update { it.copy(details = format.summary(), aspect = format.displayAspect() ?: it.aspect,
                     hdr = grade.bypass) }
@@ -557,6 +697,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     override fun onCleared() {
         released = true
+        forgetGyro()
         player.release()
     }
 

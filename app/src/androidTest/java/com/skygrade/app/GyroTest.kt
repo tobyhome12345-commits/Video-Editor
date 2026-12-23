@@ -28,6 +28,7 @@ class GyroTest : DeviceTest() {
         assertTrue(info.toString(), info.found)
         assertTrue("${info.camera}", info.camera!!.contains("GoPro"))
         assertTrue("${info.readings} readings", info.readings > 100)
+        info.stabiliser!!.close()
         assertTrue("The camera never moved", info.chart.maxOf { abs(it[1]) } > 0.1)
 
         openAndWait(real)
@@ -37,7 +38,97 @@ class GyroTest : DeviceTest() {
 
         openAndWait(addToGallery("flight_4k_8bit.mp4"))
         find(By.text("No gyro data"))
+        find(By.text("Why?")).click()
+        find(By.text("Why can't I stabilise this?"))
         shot("22_no_gyro")
+        find(By.text("OK")).click()
+
+        find(By.desc("Close clip")).click()
+        find(By.text("Credits and licences")).click()
+        find(By.text("Gyroflow"))
+        shot("23_credits")
+        find(By.text("Show all licences")).click()
+        find(By.textContains("GNU GENERAL PUBLIC LICENSE"))
+    }
+
+    private fun waitForPath() = waitUntil("camera path is ready", 60_000) {
+        vm { it.stab.value.let { s -> s.on && !s.busy && s.result?.shader?.isNotEmpty() == true } }
+    }
+
+    private fun holdAt(ms: Long) {
+        vm { it.scrubTo(ms); it.endScrub() }
+        waitUntil("holding still") { vm { it.player.playbackState == androidx.media3.common.Player.STATE_READY } }
+        Thread.sleep(2500)
+    }
+
+    /** The part of a saved frame that [picture] shows of the preview. */
+    private fun sameCrop(frame: Bitmap, like: Bitmap): Bitmap {
+        val whole = Bitmap.createScaledBitmap(frame, like.width, like.width * frame.height / frame.width, true)
+        return Bitmap.createBitmap(whole, 0, (whole.height - like.height) / 2, like.width, like.height)
+    }
+
+    @Test fun oneTapStabilises_andTheExportMatchesThePreview() {
+        val source = addToGallery("gopro_hero6.mp4")
+        val original = hash(source)
+        openAndWait(source)
+        holdAt(3500)
+        val shaky = picture()
+        shot("24_before_stabilise")
+
+        // This camera isn't one that says which lens it used, so the app has to ask, once.
+        find(By.text("Stabilise")).click()
+        find(By.text("Which lens was this filmed with?"))
+        val lens = By.textContains("HERO6 Black 1080p")
+        find(lens, 60_000)
+        shot("25_lens")
+        find(lens).click()
+        waitForPath()
+        Thread.sleep(3000)
+        val steady = picture()
+        shot("26_stabilised")
+        val moved = difference(shaky, steady)
+        assertTrue("Stabilise did nothing: $moved", moved > 2)
+
+        find(By.desc("Advanced")).click()
+        find(By.text("Keep the horizon level"))
+        shot("27_advanced")
+        device.pressBack()
+        device.setOrientationLeft()
+        find(By.desc("Smoothness slider"))
+        shot("28_landscape")
+        device.setOrientationNatural()
+
+        // A trimmed export starts counting from zero, and still has to use the right moment of the gyro data.
+        val export = { vm { it.trimTo(3000, 10_000, true); it.trimTo(3000, 5000, false); it.startExport() }
+            waitUntil("export finished", 300_000) { vm { it.export.value !is ExportState.Running } }
+            val done = vm { it.export.value } as ExportState.Done
+            added += done.video
+            vm { it.dismissExport() }
+            done.video }
+        val saved = export()
+        val frame = android.media.MediaMetadataRetriever().use {
+            it.setDataSource(context, saved)
+            it.getFrameAtTime(500_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST)!!
+        }
+        val same = sameCrop(frame, steady)
+        val toSteady = difference(same, steady)
+        val toShaky = difference(same, shaky)
+        Log.i("SkyGradeTest", "STAB moved=$moved export vs steady preview=$toSteady, vs shaky=$toShaky ${vm { it.stab.value }.let { it.settings to it.result?.copy(shader = "") }}")
+        save("29_exported_frame", frame)
+        context.contentResolver.openInputStream(saved)!!.use { input ->
+            java.io.File(context.getExternalFilesDir(null), "shots/stabilised.mp4").outputStream().use { input.copyTo(it) }
+        }
+        assertTrue("The export is $toSteady from the preview, and $toShaky from the shaky one", toSteady < toShaky / 2)
+        assertEquals("The original changed", original, hash(source))
+
+        // Opening a clip again brings back the button, the slider and the lens.
+        vm { it.setStab(it.stab.value.settings.copy(smoothness = 0.8f)) }
+        waitForPath()
+        vm { it.close() }
+        openAndWait(source)
+        waitForPath()
+        assertEquals(0.8f, vm { it.stab.value.settings.smoothness }, 0.001f)
+        find(By.text("80%"))
     }
 
     private fun chart(info: GyroInfo): Bitmap {

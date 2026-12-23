@@ -12,7 +12,12 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 # Gyroflow's engine. It brings in telemetry-parser at the version it was made for. Pinned, so builds never change by themselves.
 gyroflow-core = { git = "https://github.com/gyroflow/gyroflow", rev = "0534e6aa909246e1d36069886085db9811af0dc9" }
+parking_lot = "0.13"
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+
+[dev-dependencies]
+nalgebra = "0.34"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22"

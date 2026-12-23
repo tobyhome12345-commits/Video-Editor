@@ -8,9 +8,13 @@ import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.Size
 import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
+import com.skygrade.app.gyro.Stabiliser
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.pow
+
+/** Steadies frames with the path that [stabiliser] worked out. [shader] is for the clip's lens. */
+class Steady(val stabiliser: Stabiliser, val shader: String)
 
 /** Everything that decides how a frame looks. The UI replaces values and the GPU thread reads them for each frame. */
 class GradeSettings {
@@ -23,15 +27,28 @@ class GradeSettings {
 
     /** Where "before" ends and "after" starts, from 0 (all after) to 1 (all before). Export keeps this at 0. */
     @Volatile var split: Float = 0f
+
+    /** Null leaves the camera's movement alone. */
+    @Volatile var steady: Steady? = null
+
+    /** How far the clip is turned to show it upright, in degrees clockwise. */
+    @Volatile var turn: Int = 0
+
+    /** Where in the clip the first frame comes from. Exports of a trimmed clip count from zero again. */
+    var startUs: Long = 0
+
+    /** Fail instead of showing a shaky frame. For exports, where nobody is watching. */
+    var strict: Boolean = false
 }
 
 /**
- * The one effect that colours a frame. Preview uses it and export will use the same one, so they match.
+ * The one effect that colours a frame. Preview and export both use it, so they match.
  *
  * LUTs for D-Log expect the camera's own code values. That's what Media3 passes to effects for
  * SDR clips (log footage counts as SDR), so there's no colour conversion before the lookup.
  *
- * The order is exposure, LUT, LUT strength, contrast, saturation.
+ * Steadying the picture comes first, in the same pass, so it's only ever resampled once.
+ * Then the order is exposure, LUT, LUT strength, contrast, saturation.
  */
 class GradeEffect(private val settings: GradeSettings) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram =
@@ -41,11 +58,24 @@ class GradeEffect(private val settings: GradeSettings) : GlEffect {
 class GradeShaderProgram(private val settings: GradeSettings, private val hdr: Boolean) :
     BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ hdr, /* texturePoolCapacity= */ 1) {
 
-    private val program = link()
-    private val uniforms = listOf("uFrame", "uLut", "uLutSize", "uDomainMin", "uDomainMax", "uSplit", "uAdjust")
-        .associateWith { GLES30.glGetUniformLocation(program, it) }
+    private class Program(val id: Int) {
+        private val places = HashMap<String, Int>()
+        fun at(name: String) = places.getOrPut(name) { GLES30.glGetUniformLocation(id, name) }
+    }
+
+    /** One for plain frames, and one for each lens that needed steadying. */
+    private val programs = HashMap<String?, Program>()
     private var lutTexture = 0
     private var uploaded: CubeLut? = null
+    private var rowTexture = 0
+    private var rowSpace = 0
+    private var rowData: ByteBuffer = ByteBuffer.allocateDirect(0)
+
+    init { program(null) }
+
+    private fun program(lens: String?) = programs.getOrPut(lens) {
+        Program(link(HEAD + (if (lens == null) StabShader.OFF else StabShader.VALUES + lens + StabShader.ON) + MAIN))
+    }
 
     override fun configure(inputWidth: Int, inputHeight: Int) = Size(inputWidth, inputHeight)
 
@@ -55,22 +85,68 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         val adjust = if (bypass) Adjustments() else settings.adjustments
         if (lut != null && lut !== uploaded) upload(lut)
 
-        GLES30.glUseProgram(program)
+        val steady = settings.steady
+        val rows = if (steady == null) 0 else rows(steady, presentationTimeUs + settings.startUs)
+        if (steady != null && rows == 0 && settings.strict) throw VideoFrameProcessingException("Couldn't steady the frame at $presentationTimeUs")
+        val program = program(if (rows > 0) steady?.shader else null)
+        GLES30.glUseProgram(program.id)
+        if (rows > 0) steady(program, rows)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lutTexture)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, inputTexId)
-        GLES30.glUniform1i(uniforms.getValue("uFrame"), 0)
-        GLES30.glUniform1i(uniforms.getValue("uLut"), 1)
-        GLES30.glUniform1f(uniforms.getValue("uLutSize"), lut?.size?.toFloat() ?: 0f)
+        GLES30.glUniform1i(program.at("uFrame"), 0)
+        GLES30.glUniform1i(program.at("uLut"), 1)
+        GLES30.glUniform1f(program.at("uLutSize"), lut?.size?.toFloat() ?: 0f)
         if (lut != null) {
-            GLES30.glUniform3fv(uniforms.getValue("uDomainMin"), 1, lut.domainMin, 0)
-            GLES30.glUniform3fv(uniforms.getValue("uDomainMax"), 1, lut.domainMax, 0)
+            GLES30.glUniform3fv(program.at("uDomainMin"), 1, lut.domainMin, 0)
+            GLES30.glUniform3fv(program.at("uDomainMax"), 1, lut.domainMax, 0)
         }
-        GLES30.glUniform1f(uniforms.getValue("uSplit"), settings.split)
-        GLES30.glUniform4f(uniforms.getValue("uAdjust"), adjust.strength, 2f.pow(adjust.exposure), adjust.contrast, adjust.saturation)
+        GLES30.glUniform1f(program.at("uSplit"), settings.split)
+        GLES30.glUniform4f(program.at("uAdjust"), adjust.strength, 2f.pow(adjust.exposure), adjust.contrast, adjust.saturation)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         check("draw")
+    }
+
+    /** Asks the stabiliser where the camera pointed during this frame. Returns the number of rows in [rowData]. */
+    private fun rows(steady: Steady, timeUs: Long): Int {
+        if (rowData.capacity() == 0) rowData = ByteBuffer.allocateDirect((Stabiliser.HEADER + MAX_ROWS * 16) * Float.SIZE_BYTES).order(ByteOrder.nativeOrder())
+        return steady.stabiliser.frame(timeUs, rowData)
+    }
+
+    /** Hands the shader what [rows] got. The order of the numbers is set in native/src/clip.rs. */
+    private fun steady(program: Program, rows: Int) {
+        val v = rowData.asFloatBuffer()
+        fun ints(vararg names: String, from: Int) = names.forEachIndexed { i, n -> GLES30.glUniform1i(program.at("params.$n"), v[from + i].toInt()) }
+        fun pair(name: String, from: Int) = GLES30.glUniform2f(program.at("params.$name"), v[from], v[from + 1])
+        ints("width", "height", "output_width", "output_height", from = 0)
+        pair("f", 4)
+        pair("c", 6)
+        listOf("fov", "field_limit", "input_horizontal_stretch", "input_vertical_stretch")
+            .forEachIndexed { i, n -> GLES30.glUniform1f(program.at("params.$n"), v[8 + i]) }
+        pair("translation2d", 12)
+        ints("output_projection", "flags", "rows", from = 14)
+        for (i in 0 until 6) GLES30.glUniform4f(program.at("params.k${i + 1}"), v[20 + i * 4], v[21 + i * 4], v[22 + i * 4], v[23 + i * 4])
+        GLES30.glUniform4fv(program.at("params.digital_lens_params"), 4, FloatArray(16) { v[44 + it] }, 0)
+        GLES30.glUniform1i(program.at("uTurn"), Math.floorMod(settings.turn / 90, 4))
+        GLES30.glUniform1i(program.at("uRows"), 2)
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        if (rowTexture == 0) {
+            val ids = IntArray(1)
+            GLES30.glGenTextures(1, ids, 0)
+            rowTexture = ids[0]
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, rowTexture)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, rowTexture)
+        rowData.position(Stabiliser.HEADER * Float.SIZE_BYTES)
+        if (rowSpace != rows) GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA32F, 4, rows, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, rowData)
+        else GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, 4, rows, GLES30.GL_RGBA, GLES30.GL_FLOAT, rowData)
+        rowData.position(0)
+        rowSpace = rows
+        check("steadying")
     }
 
     @SuppressLint("HalfFloat") // The buffer really does hold half floats.
@@ -105,8 +181,8 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
 
     override fun release() {
         super.release()
-        GLES30.glDeleteProgram(program)
-        if (lutTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(lutTexture), 0)
+        programs.values.forEach { GLES30.glDeleteProgram(it.id) }
+        for (texture in listOf(lutTexture, rowTexture)) if (texture != 0) GLES30.glDeleteTextures(1, intArrayOf(texture), 0)
     }
 
     private fun check(step: String) {
@@ -114,7 +190,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         if (error != GLES30.GL_NO_ERROR) throw VideoFrameProcessingException("Grade $step failed: GL error 0x${error.toString(16)}")
     }
 
-    private fun link(): Int {
+    private fun link(fragmentSource: String): Int {
         fun compile(type: Int, source: String): Int {
             val shader = GLES30.glCreateShader(type)
             GLES30.glShaderSource(shader, source)
@@ -125,7 +201,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             return shader
         }
         val vertex = compile(GLES30.GL_VERTEX_SHADER, VERTEX)
-        val fragment = compile(GLES30.GL_FRAGMENT_SHADER, FRAGMENT)
+        val fragment = compile(GLES30.GL_FRAGMENT_SHADER, fragmentSource)
         val id = GLES30.glCreateProgram()
         GLES30.glAttachShader(id, vertex)
         GLES30.glAttachShader(id, fragment)
@@ -147,8 +223,13 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                 gl_Position = vec4(vPosition * 2.0 - 1.0, 0.0, 1.0);
             }"""
 
-        const val FRAGMENT = """#version 300 es
+        /** Enough for the long side of an 8K frame, for cameras that read frames sideways. */
+        const val MAX_ROWS = 8192
+
+        const val HEAD = """#version 300 es
             precision highp float;
+            precision highp int;
+            precision highp sampler2D;
             precision highp sampler3D;
             uniform highp sampler2D uFrame;
             uniform sampler3D uLut;
@@ -159,7 +240,10 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             uniform vec4 uAdjust; // LUT strength, exposure gain, contrast, saturation
             in vec2 vPosition;
             out vec4 outColor;
+            """
 
+        // Comes after a function that finds the colour of the frame at a place: vec4 frameAt(vec2).
+        const val MAIN = """
             // Undoes DJI's published D-Log curve, scales the light like a camera would, then puts the curve back.
             vec3 expose(vec3 code, float gain) {
                 vec3 light = mix((code - 0.0929) / 6.025,
@@ -179,7 +263,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             }
 
             void main() {
-                vec4 frame = texture(uFrame, vPosition);
+                vec4 frame = frameAt(vPosition);
                 vec3 color = frame.rgb;
                 if (vPosition.x >= uSplit) {
                     if (uAdjust.y != 1.0) color = expose(color, uAdjust.y);
