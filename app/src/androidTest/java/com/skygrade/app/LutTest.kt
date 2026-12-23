@@ -108,11 +108,12 @@ class LutTest : DeviceTest() {
         assertNull("only looking so far", vm { it.luts.value.active })
         find(By.text("LUT library")).click()
         find(By.text("Straight from the camera"))
-        waitUntil("all previews made") { vm { v -> v.luts.value.library.all { previews.readyNow(it) != null } } }
+        // The rest are further down, and only made once they're scrolled to.
+        waitUntil("previews in the library") { vm { v -> v.luts.value.library.take(3).all { previews.readyNow(it) != null } } }
         Thread.sleep(1000)
         shot("17_preview_library")
-        find(By.text("SkyGrade-Vibrant-Golden")).click()
-        waitUntil("picked") { vm { it.luts.value.active?.name } == "SkyGrade-Vibrant-Golden" }
+        find(By.text("SkyGrade-Vibrant")).click()
+        waitUntil("picked") { vm { it.luts.value.active?.name } == "SkyGrade-Vibrant" }
         device.pressBack()
         waitUntil("sheet closed") { device.findObject(By.text("Import LUTs")) == null }
         Thread.sleep(2500)

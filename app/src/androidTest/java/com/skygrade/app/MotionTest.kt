@@ -83,17 +83,13 @@ class MotionTest : DeviceTest() {
         find(By.text("Choose from gallery"))
         Thread.sleep(3000)
 
-        // The video never waits for its thumbnail, so on a busy emulator it can win the race.
-        for (attempt in 1..5) {
-            vm { it.open(clip) }
-            waitUntil("thumbnail") { vm { it.poster.value != null || !it.state.value.loading } }
-            if (vm { it.poster.value } != null) break
-            vm { it.close() }
-            Thread.sleep(3000)
-        }
-        assertNotNull("the video was there before its thumbnail", vm { it.poster.value })
+        // Reads the view model directly from here on: vm { } waits for a still screen, so it would miss every animation.
+        val model = vm { it }
+        vm { it.open(clip) }
+        waitUntil("thumbnail") { model.poster.value != null || !model.state.value.loading }
+        assertNotNull("the video was there before its thumbnail", model.poster.value)
         burst("41_open", 7)
-        waitUntil("thumbnail gone") { vm { it.poster.value == null } }
+        waitUntil("thumbnail gone") { model.poster.value == null }
         waitUntil("playing") { vm { it.player.isPlaying } }
 
         find(By.desc("Pause")).click()
@@ -107,19 +103,19 @@ class MotionTest : DeviceTest() {
         val seen = java.util.Collections.synchronizedList(mutableListOf<Float>())
         val before = picture()
         vm { it.importLuts(listOf(starter())) }
-        waitUntil("LUT on") { vm { it.luts.value.active != null } }
+        waitUntil("LUT on") { model.luts.value.active != null }
         burst("43_lut", 5)
-        waitUntil("sweeping") { vm { it.split.value } > 0.7f }
-        val half = vm { it.split.value }
+        waitUntil("sweeping") { model.split.value > 0.7f }
+        val half = model.split.value
         assertTrue("$half", half > 0.7f)
         burst("44_sweep", 7, 300)
-        waitUntil("swept to the other side") { vm { it.split.value }.also(seen::add) < 0.1f }
+        waitUntil("swept to the other side") { model.split.value.also(seen::add) < 0.1f }
         // A tap in the middle of it just works.
         find(By.desc("Play")).click()
         waitUntil("plays during the sweep", 3000) { vm { it.player.playWhenReady } }
-        assertTrue("still sweeping", vm { it.split.value } != 0.5f)
+        assertTrue("still sweeping", model.split.value != 0.5f)
         vm { it.pause() }
-        waitUntil("line is back") { vm { it.split.value } == 0.5f }
+        waitUntil("line is back") { model.split.value == 0.5f }
         assertTrue(difference(before, picture()) > 3)
 
         // Never again after that, and grabbing the line wins from the sweep.
@@ -127,13 +123,13 @@ class MotionTest : DeviceTest() {
         burst("45_no_lut", 4)
         find(By.text("Starter")).click()
         Thread.sleep(3000)
-        assertEquals(0.5f, vm { it.split.value })
+        assertEquals(0.5f, model.split.value)
         val handle = find(By.desc("Before and after slider")).visibleCenter
         holding(handle.x.toFloat(), device.displayWidth * 0.3f, handle.y.toFloat()) {
             Thread.sleep(2500)
             burst("46_handle", 1)
         }
-        assertEquals(0.3f, vm { it.split.value }, 0.05f)
+        assertEquals(0.3f, model.split.value, 0.05f)
 
         // The number pops up, and a double tap glides back to zero.
         val bar = find(By.desc("Exposure slider")).visibleBounds
@@ -141,10 +137,10 @@ class MotionTest : DeviceTest() {
             Thread.sleep(2500)
             burst("47_number", 1)
         }
-        assertTrue(vm { it.adjust.value.exposure } > 0.8f)
+        assertTrue(model.adjust.value.exposure > 0.8f)
         doubleTap(bar.left + bar.width() * 0.85f, bar.exactCenterY())
-        val way = List(12) { Thread.sleep(80); vm { it.adjust.value.exposure } }
-        waitUntil("reset") { vm { it.adjust.value.exposure } == 0f }
+        val way = List(12) { Thread.sleep(80); model.adjust.value.exposure }
+        waitUntil("reset") { model.adjust.value.exposure == 0f }
         assertTrue("jumped instead of gliding: $way", way.any { it > 0.05f && it < 1.9f })
 
         find(By.text("LUT library")).click()
@@ -158,7 +154,7 @@ class MotionTest : DeviceTest() {
         find(lens, 60_000)
         Thread.sleep(3000)
         find(lens).click()
-        waitUntil("stabilising") { vm { it.stab.value.on } }
+        waitUntil("stabilising") { model.stab.value.on }
         burst("49_steady", 8, 150)
         assertNull(vm { it.state.value.error })
     }
