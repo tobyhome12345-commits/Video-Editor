@@ -65,6 +65,26 @@ jobs:
         if: always()
         with: { name: device-test-results, path: results }
 
+  # Keeps the newest screenshots and test log in one prerelease, so they're easy to open.
+  test-report:
+    needs: device-test
+    if: ${{ !cancelled() && needs.device-test.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: device-test-results, path: results }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd results && zip -qr ../test-results.zip .)
+          gh release view test-results >/dev/null 2>&1 || gh release create test-results --prerelease --target "$GITHUB_SHA" \
+            --title "Test results (not the app)" --notes "Screenshots and logs from the latest automated test run."
+          gh release upload test-results test-results.zip --clobber
+
   publish:
     needs: [build, device-test]
     runs-on: ubuntu-latest
