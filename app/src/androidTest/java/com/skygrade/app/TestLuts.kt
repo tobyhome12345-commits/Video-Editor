@@ -49,21 +49,17 @@ fun CubeLut.lookUp(r: Float, g: Float, b: Float): FloatArray {
 private fun toLight(code: Double) = (2.0.pow(code * 8.43446) - 1) / 345
 private fun toCode(light: Double) = log2(light * 345 + 1) / 8.43446
 
-private fun expose(code: Double, stops: Double): Double {
-    if (stops == 0.0) return code
-    val c = toCode(toLight(code) * 2.0.pow(stops))
-    val knee = 0.7
-    if (stops < 0 || c < knee) return c
-    val top = toCode(2.0.pow(stops))
-    return 1 - (1 - knee) * (1 - ((c - knee) / (top - knee)).coerceIn(0.0, 1.0)).pow((top - knee) / (1 - knee))
-}
-
-/** The whole grade on the CPU: exposure, LUT, strength, contrast, saturation. */
+/** The whole grade on the CPU: less exposure, LUT, strength, more exposure, contrast, saturation. */
 fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments): FloatArray {
-    val exposed = DoubleArray(3) { expose(color[it].toDouble(), a.exposure.toDouble()) }
+    val exposed = DoubleArray(3) { color[it].toDouble().let { c -> if (a.exposure < 0) toCode(toLight(c) * 2.0.pow(a.exposure.toDouble())) else c } }
     val looked = lut?.lookUp(exposed[0].toFloat(), exposed[1].toFloat(), exposed[2].toFloat())
+    val graded = DoubleArray(3) {
+        (if (looked == null) exposed[it] else exposed[it] + (looked[it] - exposed[it]) * a.strength).coerceIn(0.0, 1.0)
+    }
+    val top = graded.max().coerceAtLeast(1e-4)
+    val brighter = if (a.exposure > 0) (1 - (1 - top).pow(2.0.pow(a.exposure / 2.2))) / top else 1.0
     val c = DoubleArray(3) {
-        val x = (if (looked == null) exposed[it] else exposed[it] + (looked[it] - exposed[it]) * a.strength).coerceIn(0.0, 1.0)
+        val x = graded[it] * brighter
         val mid = 0.41
         val power = 2.0.pow(a.contrast.toDouble())
         when {

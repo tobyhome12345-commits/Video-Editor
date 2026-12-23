@@ -286,15 +286,14 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             vec3 toLight(vec3 code) { return (exp2(code * 8.43446) - 1.0) / 345.0; }
             vec3 toCode(vec3 light) { return log2(light * 345.0 + 1.0) / 8.43446; }
 
-            // Scales the light, like changing the camera's exposure. Black stays black.
-            vec3 expose(vec3 code, float gain) {
-                vec3 c = toCode(toLight(code) * gain);
-                if (gain <= 1.0) return c;
-                // Bright skies ease into white instead of getting cut off.
-                const float knee = 0.7;
-                float top = toCode(vec3(gain)).r;
-                vec3 u = clamp((c - knee) / (top - knee), 0.0, 1.0);
-                return mix(c, 1.0 - (1.0 - knee) * pow(1.0 - u, vec3((top - knee) / (1.0 - knee))), step(knee, c));
+            // Less exposure takes light away before the LUT, like the camera would. Black stays black.
+            vec3 darken(vec3 code, float gain) { return toCode(toLight(code) * gain); }
+
+            // More exposure comes after the LUT. Before it, shadows turn milky and LUTs fade the colours towards white.
+            // Red, green and blue grow by the same amount, so colours stay as rich, and white eases in without cutting off.
+            vec3 brighten(vec3 c, float gain) {
+                float top = max(max(c.r, max(c.g, c.b)), 1e-4);
+                return c * (1.0 - pow(1.0 - top, pow(gain, 1.0 / 2.2))) / top;
             }
 
             // More contrast is an S-curve that keeps black and white in place, so nothing gets cut off.
@@ -331,11 +330,12 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                 vec4 frame = frameAt(vPosition);
                 vec3 color = frame.rgb;
                 if (vPosition.x >= uSplit) {
-                    if (uAdjust.y != 1.0) color = expose(color, uAdjust.y);
+                    if (uAdjust.y < 1.0) color = darken(color, uAdjust.y);
                     vec3 graded = look(uLut, uLutSize, uLutMin, uLutMax, color);
                     if (uFade < 1.0) graded = mix(look(uOldLut, uOldLutSize, uOldLutMin, uOldLutMax, color), graded, uFade);
                     color = graded;
                     color = clamp(color, 0.0, 1.0);
+                    if (uAdjust.y > 1.0) color = brighten(color, uAdjust.y);
                     if (uAdjust.z != 0.0) color = contrast(color, uAdjust.z);
                     if (uAdjust.w != 0.0) color = clamp(saturate(color, uAdjust.w), 0.0, 1.0);
                 }
