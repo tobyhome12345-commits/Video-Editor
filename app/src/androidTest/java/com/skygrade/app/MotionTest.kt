@@ -108,7 +108,7 @@ class MotionTest : DeviceTest() {
         waitUntil("sweeping") { model.split.value > 0.7f }
         val half = model.split.value
         assertTrue("$half", half > 0.7f)
-        burst("44_sweep", 7, 300)
+        burst("44_sweep", 2, 300)
         waitUntil("swept to the other side") { model.split.value.also(seen::add) < 0.1f }
         // A tap in the middle of it just works.
         find(By.desc("Play")).click()

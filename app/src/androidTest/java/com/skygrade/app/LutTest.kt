@@ -94,6 +94,8 @@ class LutTest : DeviceTest() {
         vm { it.selectLut(null) }
         val previews = vm { it.previews }
         val odd = vm { v -> v.luts.value.library.first { it.size == 17 } }
+        // Freshly made, as another test may have left a slightly compressed copy of this one.
+        previews.delete(odd)
         val (plain, looked) = kotlinx.coroutines.runBlocking { previews.load(null)!! to previews.load(odd)!! }
         var off = 0f
         for (x in 5 until plain.width step 53) for (y in 5 until plain.height step 31) {

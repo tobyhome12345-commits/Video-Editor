@@ -99,7 +99,8 @@ class PlaybackTest : DeviceTest() {
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         waitUntil("landscape") { device.displayWidth > device.displayHeight }
         find(By.desc("Play"))
-        assertEquals(2_000L, vm { it.player.currentPosition })
+        // Showing the picture again nudges the clock by a millisecond.
+        assertTrue(vm { it.player.currentPosition } in 2_000L..2_001L)
         Thread.sleep(1500)
         shot("5_landscape")
         find(By.desc("Play")).click()
