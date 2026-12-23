@@ -71,7 +71,7 @@ fun describePlaybackError(code: Int, format: Format?): ClipError {
         PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
         PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES -> ClipError(
             "This phone can't decode this clip",
-            "The video format$clip isn't supported by the phone's video decoder. Try a clip recorded in H.264 or HEVC.",
+            "The video format$clip isn't supported by the phone's video decoder. Try a clip in H.264 or standard 8-bit HEVC.",
             name, canRetry = true)
 
         PlaybackException.ERROR_CODE_DECODING_FAILED,

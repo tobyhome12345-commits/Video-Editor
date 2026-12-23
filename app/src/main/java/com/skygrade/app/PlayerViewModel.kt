@@ -53,6 +53,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private var ticker: Job? = null
     private var videoFormat: Format? = null
     private var formatSupported = true
+    private var recoveries = 0
 
     /** Decoders that accepted the current clip but then couldn't play it. */
     private val failedDecoders = CopyOnWriteArraySet<String>()
@@ -91,6 +92,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private fun open(uri: Uri, startMs: Long, play: Boolean) {
         saved[KEY_URI] = uri
         videoFormat = null
+        recoveries = 0
         failedDecoders.clear()
         _position.value = startMs
         _state.value = PlayerState(uri = uri, loading = true)
@@ -167,10 +169,13 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             }
         }
 
-        override fun onRenderedFirstFrame() = _state.update { it.copy(loading = false) }
+        override fun onRenderedFirstFrame() {
+            recoveries = 0
+            _state.update { it.copy(loading = false) }
+        }
 
         override fun onPlayerError(error: PlaybackException) {
-            if (switchDecoder(error)) player.prepare()
+            if (switchDecoder(error) || recoverFromTimeout(error)) player.prepare()
             else {
                 // Failing on a format the phone never claimed to support isn't an interruption, so say what it really is.
                 val code = if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED && !formatSupported)
@@ -191,6 +196,10 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             trackPosition(player.isPlaying)
         }
     }
+
+    /** Leaving the app mid-frame can take too long and stop the player. The clip is fine, so quietly start it again. */
+    private fun recoverFromTimeout(error: PlaybackException): Boolean =
+        error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT && recoveries++ < 3
 
     /** Some decoders claim to support a clip, then fail on its first frames. If so, move on to the next one. */
     private fun switchDecoder(error: PlaybackException): Boolean {

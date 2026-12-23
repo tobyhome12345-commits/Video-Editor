@@ -49,10 +49,20 @@ class PlaybackTest {
         added.forEach { runCatching { context.contentResolver.delete(it, null, null) } }
     }
 
-    private fun find(by: BySelector, timeout: Long = 30_000): UiObject2 =
-        device.wait(Until.findObject(by), timeout) ?: run { shot("FAILED_${System.nanoTime()}"); throw AssertionError("Not on screen: $by") }
+    private fun find(by: BySelector, timeout: Long = 30_000): UiObject2 {
+        val end = System.currentTimeMillis() + timeout
+        while (System.currentTimeMillis() < end) {
+            // Without this, UiAutomator can keep reading an old copy of the screen.
+            instrumentation.uiAutomation.clearCache()
+            device.findObject(by)?.let { return it }
+            Thread.sleep(150)
+        }
+        shot("FAILED_${System.nanoTime()}")
+        throw AssertionError("Not on screen: $by")
+    }
 
     private fun shot(name: String) {
+        Thread.sleep(600) // let fades finish
         val dir = File(context.getExternalFilesDir(null), "shots").apply { mkdirs() }
         device.takeScreenshot(File(dir, "$name.png"))
     }
@@ -210,8 +220,11 @@ class PlaybackTest {
         Thread.sleep(1500)
         assertFalse(vm { it.player.playWhenReady })
         context.startActivity(context.packageManager.getLaunchIntentForPackage(context.packageName)!!)
+        shot("9_back_in_app")
         find(By.desc("Play")).click()
         find(By.desc("Pause"))
+        val from = vm { it.player.currentPosition }
+        waitUntil("playing again") { vm { it.player.currentPosition } > from }
         assertNull(vm { it.state.value.error })
     }
 

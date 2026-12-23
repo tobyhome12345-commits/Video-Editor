@@ -5,6 +5,8 @@ apks=$1; out=$2; pkg=com.skygrade.app
 mkdir -p "$out"
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
+# Android's one-time "Viewing full screen" tip would cover the app.
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
 adb install -r "$apks/release/app-release.apk" || exit 1
 adb install -r "$apks/androidTest/release/app-release-androidTest.apk" || exit 1
