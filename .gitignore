@@ -13,3 +13,4 @@ SIGNING_KEY*
 app/src/main/jniLibs/
 # Fetched by tools/get_gyro_clip.sh
 app/src/androidTest/assets/gopro_hero6.mp4
+__pycache__/
