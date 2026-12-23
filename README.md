@@ -27,6 +27,8 @@ Steadying happens in the same shader as the grading (`grade/StabShader.kt` and `
 
 All animations take their timing from `Motion.kt` and follow Android's "Remove animations" setting. Those on the video itself (a LUT fading in, the first before/after sweep) are part of the preview's `GradeSettings`. Exports get settings of their own, so animations can't end up in a saved video.
 
+The sliders are made for D-Log M from a DJI Avata 2. DJI doesn't publish that curve, so `tools/fit_dlog_m.py` measures it from DJI's own LUT.
+
 `tools/make_licences.py` refreshes the licences on the credits screen. Run it after changing `native/Cargo.toml`.
 
 ## Licence

@@ -281,22 +281,43 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
 
         // Comes after a function that finds the colour of the frame at a place: vec4 frameAt(vec2).
         const val MAIN = """
-            // Undoes DJI's published D-Log curve, scales the light like a camera would, then puts the curve back.
+            // The sliders are made for D-Log M, as filmed by the DJI Avata 2. DJI keeps that curve to itself, so this one
+            // is measured from DJI's own Avata 2 "D-Log M to Rec.709" LUT, by tools/fit_dlog_m.py. 1 is the brightest light.
+            vec3 toLight(vec3 code) { return (exp2(code * 8.43446) - 1.0) / 345.0; }
+            vec3 toCode(vec3 light) { return log2(light * 345.0 + 1.0) / 8.43446; }
+
+            // Scales the light, like changing the camera's exposure. Black stays black.
             vec3 expose(vec3 code, float gain) {
-                vec3 light = mix((code - 0.0929) / 6.025,
-                    (pow(vec3(10.0), 3.89616 * code - 2.27752) - 0.0108) / 0.9892, step(0.14, code)) * gain;
-                return mix(6.025 * light + 0.0929,
-                    log(max(light * 0.9892 + 0.0108, 1e-6)) / log(10.0) * 0.256663 + 0.584555, step(0.0078, light));
+                vec3 c = toCode(toLight(code) * gain);
+                if (gain <= 1.0) return c;
+                // Bright skies ease into white instead of getting cut off.
+                const float knee = 0.7;
+                float top = toCode(vec3(gain)).r;
+                vec3 u = clamp((c - knee) / (top - knee), 0.0, 1.0);
+                return mix(c, 1.0 - (1.0 - knee) * pow(1.0 - u, vec3((top - knee) / (1.0 - knee))), step(knee, c));
             }
 
             // More contrast is an S-curve that keeps black and white in place, so nothing gets cut off.
-            // Less contrast pulls everything towards the middle.
+            // Less contrast pulls everything towards the middle, which is middle grey in D-Log M and in DJI's normal picture.
             vec3 contrast(vec3 c, float amount) {
-                const float mid = 0.45;
+                const float mid = 0.41;
                 if (amount < 0.0) return mid + (c - mid) * (1.0 + 0.7 * amount);
                 float power = exp2(amount);
                 return mix(mid * pow(c / mid, vec3(power)),
                     1.0 - (1.0 - mid) * pow((1.0 - c) / (1.0 - mid), vec3(power)), step(mid, c));
+            }
+
+            // D-Log M is pale, so pale colours like grass and hazy sky gain the most. Strong ones gain little, and each
+            // eases off before it hits the edge of what a screen can show, which would turn a blue sky flat cyan.
+            vec3 saturate(vec3 c, float amount) {
+                float grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
+                vec3 away = c - grey;
+                if (amount < 0.0) return grey + away * (1.0 + amount);
+                float strong = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+                float more = amount * mix(1.5, 0.35, smoothstep(0.1, 0.7, strong));
+                vec3 room = mix(vec3(grey), vec3(1.0 - grey), step(0.0, away)) / max(abs(away), 1e-4) - 1.0;
+                float most = max(min(room.r, min(room.g, room.b)), 1e-4);
+                return grey + away * (1.0 + most * (1.0 - exp(-more / most)));
             }
 
             vec3 look(sampler3D lut, float size, vec3 low, vec3 high, vec3 color) {
@@ -316,10 +337,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                     color = graded;
                     color = clamp(color, 0.0, 1.0);
                     if (uAdjust.z != 0.0) color = contrast(color, uAdjust.z);
-                    if (uAdjust.w != 0.0) {
-                        float grey = dot(color, vec3(0.2126, 0.7152, 0.0722));
-                        color = clamp(mix(vec3(grey), color, 1.0 + uAdjust.w), 0.0, 1.0);
-                    }
+                    if (uAdjust.w != 0.0) color = clamp(saturate(color, uAdjust.w), 0.0, 1.0);
                 }
                 outColor = vec4(color, frame.a);
             }"""

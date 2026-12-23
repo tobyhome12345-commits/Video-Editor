@@ -2,7 +2,9 @@ package com.skygrade.app
 
 import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.CubeLut
-import kotlin.math.log10
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.log2
 import kotlin.math.pow
 
 /** A strong, lopsided look, so mixed-up colour channels or a flipped axis can't go unnoticed. */
@@ -44,16 +46,25 @@ fun CubeLut.lookUp(r: Float, g: Float, b: Float): FloatArray {
     return out
 }
 
-private fun undoDLog(y: Double) = if (y <= 0.14) (y - 0.0929) / 6.025 else (10.0.pow(3.89616 * y - 2.27752) - 0.0108) / 0.9892
-private fun dLog(x: Double) = if (x <= 0.0078) 6.025 * x + 0.0929 else log10(x * 0.9892 + 0.0108) * 0.256663 + 0.584555
+private fun toLight(code: Double) = (2.0.pow(code * 8.43446) - 1) / 345
+private fun toCode(light: Double) = log2(light * 345 + 1) / 8.43446
+
+private fun expose(code: Double, stops: Double): Double {
+    if (stops == 0.0) return code
+    val c = toCode(toLight(code) * 2.0.pow(stops))
+    val knee = 0.7
+    if (stops < 0 || c < knee) return c
+    val top = toCode(2.0.pow(stops))
+    return 1 - (1 - knee) * (1 - ((c - knee) / (top - knee)).coerceIn(0.0, 1.0)).pow((top - knee) / (1 - knee))
+}
 
 /** The whole grade on the CPU: exposure, LUT, strength, contrast, saturation. */
 fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments): FloatArray {
-    val exposed = DoubleArray(3) { dLog(undoDLog(color[it].toDouble()) * 2.0.pow(a.exposure.toDouble())) }
+    val exposed = DoubleArray(3) { expose(color[it].toDouble(), a.exposure.toDouble()) }
     val looked = lut?.lookUp(exposed[0].toFloat(), exposed[1].toFloat(), exposed[2].toFloat())
-    val contrasty = DoubleArray(3) {
+    val c = DoubleArray(3) {
         val x = (if (looked == null) exposed[it] else exposed[it] + (looked[it] - exposed[it]) * a.strength).coerceIn(0.0, 1.0)
-        val mid = 0.45
+        val mid = 0.41
         val power = 2.0.pow(a.contrast.toDouble())
         when {
             a.contrast < 0 -> mid + (x - mid) * (1 + 0.7 * a.contrast)
@@ -61,6 +72,13 @@ fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments): FloatArray {
             else -> 1 - (1 - mid) * ((1 - x) / (1 - mid)).pow(power)
         }
     }
-    val grey = contrasty[0] * 0.2126 + contrasty[1] * 0.7152 + contrasty[2] * 0.0722
-    return FloatArray(3) { (grey + (contrasty[it] - grey) * (1 + a.saturation)).coerceIn(0.0, 1.0).toFloat() }
+    val grey = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722
+    var times = 1.0 + a.saturation
+    if (a.saturation > 0) {
+        val t = ((c.max() - c.min() - 0.1) / 0.6).coerceIn(0.0, 1.0).let { it * it * (3 - 2 * it) }
+        val more = a.saturation * (1.5 + (0.35 - 1.5) * t)
+        val most = c.minOf { (if (it >= grey) 1 - grey else grey) / maxOf(abs(it - grey), 1e-4) - 1 }.coerceAtLeast(1e-4)
+        times = 1 + most * (1 - exp(-more / most))
+    }
+    return FloatArray(3) { (grey + (c[it] - grey) * times).coerceIn(0.0, 1.0).toFloat() }
 }
