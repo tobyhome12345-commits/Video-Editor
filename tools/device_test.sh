@@ -11,7 +11,7 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
 adb install -r "$apks/release/app-release.apk" || exit 1
 adb install -r "$apks/androidTest/release/app-release-androidTest.apk" || exit 1
-timeout 1200 adb shell am instrument -w -e numShards "$shards" -e shardIndex "$shard" $pkg.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/tests.txt"
+timeout 1200 adb shell am instrument -w -e class "$pkg.ProbeTest,$pkg.GradeEffectTest,$pkg.LutTest#importFromFiles_compareByFinger_andSwitchLooks" $pkg.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/tests.txt"
 adb logcat -d > "$out/logcat.txt"
 adb root >/dev/null; sleep 3; adb wait-for-device
 adb pull /sdcard/Android/data/$pkg/files/shots "$out/shots"

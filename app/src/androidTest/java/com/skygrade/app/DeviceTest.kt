@@ -76,7 +76,8 @@ abstract class DeviceTest {
     /** Puts a test clip in the phone's gallery, like a real recording. */
     protected fun addToGallery(asset: String): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, asset)
+            // A fresh name each time, as Android can be slow to forget a deleted file.
+            put(MediaStore.Video.Media.DISPLAY_NAME, "${asset.substringBefore('.')}_${System.currentTimeMillis() % 100_000}.${asset.substringAfter('.')}")
             put(MediaStore.Video.Media.MIME_TYPE, if (asset.endsWith("mov")) "video/quicktime" else "video/mp4")
             put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES)
         }

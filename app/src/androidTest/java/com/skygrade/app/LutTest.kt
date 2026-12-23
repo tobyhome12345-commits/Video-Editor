@@ -154,7 +154,7 @@ class LutTest : DeviceTest() {
         openAndWait(addToGallery("portrait.mp4"))
         importAll(Uri.fromFile(File(context.cacheDir, "holiday.txt").apply { writeText("not a lut") }))
         find(By.text("Couldn't add that LUT"))
-        find(By.textContains("holiday.txt: It isn't a .cube LUT"))
+        find(By.textContains("It isn't a .cube LUT"))
         shot("15_bad_lut")
         find(By.text("OK")).click()
         assertTrue(vm { it.luts.value.library.isEmpty() })

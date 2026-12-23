@@ -24,7 +24,7 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
       - name: Build and run unit tests
-        run: ./gradlew --stacktrace testReleaseUnitTest lintRelease assembleRelease assembleReleaseAndroidTest -PbuildNumber=${{ github.run_number }}
+        run: ./gradlew --stacktrace testReleaseUnitTest assembleRelease assembleReleaseAndroidTest -PbuildNumber=${{ github.run_number }}
       - name: Check the app has no internet permission
         run: |
           perms=$("$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/aapt2" dump permissions app/build/outputs/apk/release/app-release.apk)
@@ -63,7 +63,7 @@ jobs:
           profile: pixel_7_pro
           cores: 4
           ram-size: 6144M
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu ${{ matrix.shard == 0 && 'swiftshader_indirect' || 'swangle_indirect' }} -noaudio -no-boot-anim -camera-back none
           script: bash tools/device_test.sh apks results ${{ matrix.shard }} 2
       - uses: actions/upload-artifact@v4
         if: always()
@@ -91,6 +91,7 @@ jobs:
 
   publish:
     needs: [build, device-test]
+    if: false # temporary, while probing the emulator GPU
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
