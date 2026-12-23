@@ -26,6 +26,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -46,6 +50,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.skygrade.app.grade.Trim
 import kotlinx.coroutines.delay
 
 @Composable
@@ -111,10 +116,12 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
     var libraryOpen by remember { mutableStateOf(false) }
     val luts by vm.luts.collectAsStateWithLifecycle()
     val adjust by vm.adjust.collectAsStateWithLifecycle()
+    val trim by vm.trim.collectAsStateWithLifecycle()
+    val export by vm.export.collectAsStateWithLifecycle()
     // LUT files have no type Android knows, so the picker has to show every file.
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), vm::importLuts)
     val importLuts = { picker.launch(arrayOf("*/*")) }
-    val busy = scrubbing || comparing || adjusting || libraryOpen
+    val busy = scrubbing || comparing || adjusting || libraryOpen || export != null
 
     // In landscape the controls sit on top of the picture, so get them out of the way.
     LaunchedEffect(controls, state.playing, busy, landscape, luts.active, adjust) {
@@ -142,27 +149,29 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
             }
             if (state.loading) CircularProgressIndicator(color = Amber, strokeWidth = 3.dp)
         } else {
-            ErrorCard(state.error, onRetry = vm::retry, onClose = vm::close)
+            ErrorCard(state.error, "Choose another clip", onRetry = vm::retry, onClose = vm::close)
         }
 
         // There's no room for both the title and an error card in landscape.
         val showTitle = showControls && !(landscape && state.error != null)
         AnimatedVisibility(showTitle, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
-            TopBar(state, vm::close)
+            TopBar(state, vm::close, vm::startExport)
         }
         AnimatedVisibility(
             showControls && state.error == null, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut(),
         ) {
             Transport(vm, state, landscape, {
                 LutBar(luts, state.hdr, vm::selectLut, importLuts) { libraryOpen = true }
-                if (!state.hdr) {
-                    Spacer(Modifier.height(if (landscape) 4.dp else 10.dp))
-                    AdjustBar(adjust, luts.active != null, landscape, vm::setAdjust) { adjusting = it }
-                }
+                Spacer(Modifier.height(if (landscape) 4.dp else 10.dp))
+                AdjustBar(
+                    adjust, luts.active != null, state.hdr, landscape, trim, state.durationMs,
+                    vm::setAdjust, vm::trimTo, vm::endScrub, vm::resetTrim,
+                ) { adjusting = it }
             }) { scrubbing = it }
         }
         if (libraryOpen) LutLibrarySheet(luts, vm::selectLut, vm::deleteLut, importLuts) { libraryOpen = false }
         luts.problem?.let { LutProblemDialog(it, vm::dismissLutProblem) }
+        export?.let { ExportOverlay(it, state.details, vm::cancelExport, vm::dismissExport, vm::startExport) }
     }
 }
 
@@ -183,7 +192,7 @@ private val barInsets
     @Composable get() = WindowInsets.safeDrawing
 
 @Composable
-private fun TopBar(state: PlayerState, onClose: () -> Unit) {
+private fun TopBar(state: PlayerState, onClose: () -> Unit, onExport: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -194,9 +203,15 @@ private fun TopBar(state: PlayerState, onClose: () -> Unit) {
     ) {
         IconButton(onClose) { Icon(painterResource(R.drawable.ic_back), "Close clip", tint = Color.White) }
         Spacer(Modifier.width(4.dp))
-        Column {
+        Column(Modifier.weight(1f)) {
             Text(state.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (state.details.isNotEmpty()) Text(state.details, color = Mist, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (state.error == null && !state.loading) {
+            Spacer(Modifier.width(12.dp))
+            Button(onExport, Modifier.height(44.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
+                Text("Export", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
@@ -206,6 +221,7 @@ private fun Transport(
     vm: PlayerViewModel, state: PlayerState, landscape: Boolean, look: @Composable () -> Unit, onScrubbing: (Boolean) -> Unit,
 ) {
     val position by vm.position.collectAsStateWithLifecycle()
+    val trim by vm.trim.collectAsStateWithLifecycle()
     Column(
         Modifier
             .fillMaxWidth()
@@ -218,7 +234,7 @@ private fun Transport(
         val time = TextStyle(fontSize = 14.sp, fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium)
         val scrubBar = @Composable { modifier: Modifier ->
             ScrubBar(
-                position, state.durationMs, modifier,
+                position, state.durationMs, trim, modifier,
                 onScrub = { onScrubbing(true); vm.scrubTo(it) },
                 onDone = { vm.endScrub(); onScrubbing(false) },
             )
@@ -228,13 +244,13 @@ private fun Transport(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
         ) {
             PlayButton(state, 48.dp, vm::togglePlay)
-            Text(formatTime(position), color = Color.White, style = time)
+            Text(formatTimeExact(position), color = Color.White, style = time)
             scrubBar(Modifier.weight(1f))
             Text(formatTime(state.durationMs), color = Mist, style = time)
         } else {
             scrubBar(Modifier.padding(horizontal = 24.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(formatTime(position), Modifier.weight(1f), color = Color.White, style = time)
+                Text(formatTimeExact(position), Modifier.weight(1f), color = Color.White, style = time)
                 PlayButton(state, 60.dp, vm::togglePlay)
                 Text(formatTime(state.durationMs), Modifier.weight(1f), color = Mist, style = time, textAlign = TextAlign.End)
             }
@@ -256,7 +272,7 @@ private fun PlayButton(state: PlayerState, size: Dp, onClick: () -> Unit) = Fill
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ScrubBar(position: Long, duration: Long, modifier: Modifier, onScrub: (Long) -> Unit, onDone: () -> Unit) {
+private fun ScrubBar(position: Long, duration: Long, trim: Trim?, modifier: Modifier, onScrub: (Long) -> Unit, onDone: () -> Unit) {
     val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
     Slider(
         value = fraction,
@@ -269,15 +285,23 @@ private fun ScrubBar(position: Long, duration: Long, modifier: Modifier, onScrub
         },
         thumb = { Box(Modifier.size(20.dp).background(Amber, CircleShape)) },
         track = {
-            Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.22f), CircleShape)) {
-                Box(Modifier.fillMaxWidth(it.value).fillMaxHeight().background(Amber, CircleShape))
-            }
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).drawBehind {
+                fun part(from: Float, to: Float, color: Color) {
+                    if (to > from) drawRect(color, Offset(size.width * from, 0f), Size(size.width * (to - from), size.height))
+                }
+                // The trimmed-off ends are fainter.
+                val start = if (trim == null || duration <= 0) 0f else trim.start.toFloat() / duration
+                val end = if (trim == null || duration <= 0) 1f else trim.end.toFloat() / duration
+                part(0f, 1f, Color.White.copy(alpha = 0.1f))
+                part(start, end, Color.White.copy(alpha = 0.2f))
+                part(start, it.value.coerceAtMost(end), Amber)
+            })
         },
     )
 }
 
 @Composable
-private fun ErrorCard(error: ClipError, onRetry: () -> Unit, onClose: () -> Unit) {
+fun ErrorCard(error: ClipError, closeLabel: String, onRetry: () -> Unit, onClose: () -> Unit) {
     Column(
         Modifier.safeDrawingPadding().padding(24.dp).widthIn(max = 460.dp)
             .background(Panel, RoundedCornerShape(24.dp)).verticalScroll(rememberScrollState()).padding(24.dp),
@@ -288,7 +312,7 @@ private fun ErrorCard(error: ClipError, onRetry: () -> Unit, onClose: () -> Unit
         Spacer(Modifier.height(10.dp))
         Text(error.code, color = Mist, fontSize = 12.sp)
         Spacer(Modifier.height(20.dp))
-        Button(onClose, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) { Text("Choose another clip") }
+        Button(onClose, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) { Text(closeLabel) }
         if (error.canRetry) TextButton(onRetry, Modifier.fillMaxWidth().height(48.dp)) { Text("Try again") }
     }
 }

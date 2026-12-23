@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +24,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import com.skygrade.app.grade.Adjustments
+import com.skygrade.app.grade.ClipExporter
 import com.skygrade.app.grade.GradeEffect
 import com.skygrade.app.grade.GradeRenderersFactory
 import com.skygrade.app.grade.GradeSettings
@@ -30,6 +32,8 @@ import com.skygrade.app.grade.LutEntry
 import com.skygrade.app.grade.LutException
 import com.skygrade.app.grade.LutLibrary
 import com.skygrade.app.grade.Tool
+import com.skygrade.app.grade.Trim
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -40,6 +44,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArraySet
 
 data class PlayerState(
@@ -87,12 +94,23 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         saved.get<FloatArray>(KEY_ADJUST)?.let { Adjustments(it[0], it[1], it[2], it[3]) } ?: Adjustments())
     val adjust = _adjust.asStateFlow()
 
+    /** The part of the clip to keep, or null for all of it. */
+    private val _trim = MutableStateFlow(saved.get<LongArray>(KEY_TRIM)?.let { Trim(it[0], it[1]) })
+    val trim = _trim.asStateFlow()
+
+    /** Null when nothing is being exported. */
+    private val _export = MutableStateFlow<ExportState?>(null)
+    val export = _export.asStateFlow()
+    private var exportJob: Job? = null
+
     private var lutJob: Job? = null
     private var ticker: Job? = null
     private var videoFormat: Format? = null
     private var formatSupported = true
     private var recoveries = 0
     private var restarts = 0
+    private var stoppedAtTrimEnd = false
+    private var released = false
 
     /** Decoders that accepted the current clip but then couldn't play it. */
     private val failedDecoders = CopyOnWriteArraySet<String>()
@@ -136,6 +154,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             getApplication<Application>().contentResolver
                 .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+        changeTrim(null)
         open(uri, 0L, play = true)
     }
 
@@ -144,6 +163,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         videoFormat = null
         recoveries = 0
         restarts = 0
+        stoppedAtTrimEnd = false
         failedDecoders.clear()
         _position.value = startMs
         _state.value = PlayerState(uri = uri, loading = true)
@@ -191,8 +211,14 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     }
 
     fun togglePlay() {
-        if (player.playbackState == Player.STATE_ENDED) {
-            player.seekTo(0)
+        val trim = _trim.value
+        val now = player.currentPosition
+        val start = trim?.start ?: 0
+        val outside = trim != null && (now < start - 50 || now >= trim.end - 50)
+        val ended = player.playbackState == Player.STATE_ENDED || stoppedAtTrimEnd
+        if (ended || (outside && !player.playWhenReady)) {
+            stoppedAtTrimEnd = false
+            player.seekTo(start)
             player.play()
         } else {
             player.playWhenReady = !player.playWhenReady
@@ -206,6 +232,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     /** Scrubbing mode holds playback and drops stale seeks, so 4K keeps up with a moving finger. */
     fun scrubTo(ms: Long) {
+        stoppedAtTrimEnd = false
         if (!player.isScrubbingModeEnabled) player.isScrubbingModeEnabled = true
         player.seekTo(ms.coerceIn(0, _state.value.durationMs))
         _position.value = player.currentPosition
@@ -213,6 +240,70 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     fun endScrub() {
         player.isScrubbingModeEnabled = false
+    }
+
+    /** Moves one end of the trim and shows that exact frame. Call [endScrub] when the finger lifts. */
+    fun trimTo(start: Long, end: Long, showStart: Boolean) {
+        val duration = _state.value.durationMs
+        if (duration <= 0) return
+        player.pause()
+        val shortest = minOf(MIN_TRIM_MS, duration)
+        val new = if (showStart) Trim(start.coerceIn(0, end - shortest), end) else Trim(start, end.coerceIn(start + shortest, duration))
+        changeTrim(new.takeUnless { it.start == 0L && it.end == duration })
+        scrubTo(if (showStart) new.start else new.end)
+    }
+
+    fun resetTrim() = changeTrim(null)
+
+    private fun changeTrim(trim: Trim?) {
+        _trim.value = trim
+        saved[KEY_TRIM] = trim?.let { longArrayOf(it.start, it.end) }
+    }
+
+    fun startExport() {
+        val state = _state.value
+        val format = videoFormat
+        if (state.uri == null || format == null || state.durationMs <= 0 || exportJob?.isActive == true) return
+        pause()
+        _export.value = ExportState.Running(0f)
+        exportJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            ExportService.start(app)
+            try {
+                lutJob?.join()
+                // A copy, so nothing can change the look halfway. The before side stays out of it.
+                val look = GradeSettings().also {
+                    it.lut = grade.lut
+                    it.adjustments = grade.adjustments
+                    it.bypass = grade.bypass
+                }
+                // Phones have a limited number of 4K decoders, so lend the player's to the export.
+                player.stop()
+                val video = ClipExporter(app).export(state.uri, exportName(state.name), format, state.durationMs, _trim.value, look) {
+                    _export.value = ExportState.Running(it)
+                }
+                _export.value = ExportState.Done(video)
+            } catch (e: CancellationException) {
+                _export.value = null
+                throw e
+            } catch (e: Exception) {
+                Log.e("SkyGrade", "Export failed", e)
+                _export.value = ExportState.Failed(describeExportError(e, format))
+            } finally {
+                ExportService.stop(app)
+                if (!released) player.prepare()
+            }
+        }
+    }
+
+    fun cancelExport() { exportJob?.cancel() }
+
+    fun dismissExport() { if (_export.value !is ExportState.Running) _export.value = null }
+
+    private fun exportName(clip: String): String {
+        val base = clip.substringBeforeLast('.').takeIf { clip.contains('.') && it.isNotBlank() }
+            ?: SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
+        return "${base}_SkyGrade.mp4"
     }
 
     fun selectLut(entry: LutEntry?) {
@@ -339,7 +430,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 it.copy(
                     durationMs = player.duration.takeIf { d -> d != C.TIME_UNSET } ?: it.durationMs,
                     playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED,
-                    ended = player.playbackState == Player.STATE_ENDED,
+                    ended = player.playbackState == Player.STATE_ENDED || stoppedAtTrimEnd,
                 )
             }
             if (player.playbackState != Player.STATE_IDLE) _position.value = clipPosition()
@@ -399,13 +490,22 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             ticker = viewModelScope.launch {
                 while (isActive) {
                     _position.value = clipPosition()
+                    val end = _trim.value?.end
+                    if (end != null && player.currentPosition >= end && !player.isScrubbingModeEnabled) {
+                        // The preview stops where the exported video will.
+                        stoppedAtTrimEnd = true
+                        player.pause()
+                    }
                     delay(33)
                 }
             }
         }
     }
 
-    override fun onCleared() = player.release()
+    override fun onCleared() {
+        released = true
+        player.release()
+    }
 
     private companion object {
         const val KEY_URI = "uri"
@@ -413,5 +513,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         const val KEY_LUT = "lut"
         const val KEY_SPLIT = "split"
         const val KEY_ADJUST = "adjust"
+        const val KEY_TRIM = "trim"
+        const val MIN_TRIM_MS = 500L
     }
 }

@@ -4,6 +4,8 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.transformer.ExportException
+import com.skygrade.app.grade.NotEnoughSpaceException
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -16,6 +18,9 @@ fun formatTime(ms: Long): String {
     return if (s >= 3600) "%d:%02d:%02d".format(Locale.ROOT, s / 3600, s / 60 % 60, s % 60)
     else "%d:%02d".format(Locale.ROOT, s / 60, s % 60)
 }
+
+/** With tenths, for finding the exact spot to trim. */
+fun formatTimeExact(ms: Long): String = "${formatTime(ms)}.${ms.coerceAtLeast(0) / 100 % 10}"
 
 /** Measured frame rates wobble a little, so snap to the real camera rate when one is close. */
 fun formatFps(fps: Float): String? {
@@ -97,5 +102,34 @@ fun describePlaybackError(code: Int, format: Format?): ClipError {
             name)
 
         else -> ClipError("Something went wrong with this clip", "Try again, or pick a different clip.", name, canRetry = true)
+    }
+}
+
+fun describeExportError(error: Throwable, format: Format?): ClipError {
+    val clip = format?.summary()?.let { " ($it)" } ?: ""
+    if (error is NotEnoughSpaceException) return ClipError(
+        "Not enough space",
+        "This video needs about ${"%.1f".format(Locale.ROOT, error.neededBytes / 1e9)} GB free. Delete a few things, or trim the clip shorter.",
+        "NOT_ENOUGH_SPACE", canRetry = true)
+    val code = (error as? ExportException)?.errorCode
+    val name = (error as? ExportException)?.errorCodeName?.removePrefix("ERROR_CODE_") ?: error.javaClass.simpleName
+    return when (code) {
+        ExportException.ERROR_CODE_ENCODER_INIT_FAILED, ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED -> ClipError(
+            "This phone can't save this size",
+            "The phone's video encoder can't keep this clip's full size$clip. Nothing was saved, because it would have lost quality.",
+            name, canRetry = true)
+
+        ExportException.ERROR_CODE_DECODER_INIT_FAILED, ExportException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> ClipError(
+            "This phone can't process this clip",
+            "The video format$clip isn't supported by the phone's video decoder.",
+            name, canRetry = true)
+
+        ExportException.ERROR_CODE_IO_FILE_NOT_FOUND, ExportException.ERROR_CODE_IO_NO_PERMISSION -> ClipError(
+            "The original video has gone", "It may have been moved or deleted. Pick the clip again.", name)
+
+        else -> ClipError(
+            "The export didn't finish",
+            "Your original video is safe, and no broken copy was left behind. Close other video apps and try again.",
+            name, canRetry = true)
     }
 }

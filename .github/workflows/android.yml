@@ -52,6 +52,7 @@ jobs:
           - { suite: colour, gpu: swangle_indirect }
           - { suite: look, gpu: swiftshader_indirect }
           - { suite: play, gpu: swiftshader_indirect }
+          - { suite: export, gpu: swiftshader_indirect }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

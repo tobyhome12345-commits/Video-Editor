@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the APKs on the running emulator, runs the on-device tests and collects the screenshots.
 set -u
-# Usage: device_test.sh <apks dir> <results dir> <colour|look|play> <core|all>
+# Usage: device_test.sh <apks dir> <results dir> <colour|look|play|export> <core|all>
 # Every push runs the core app tests, to keep it quick. Starting the workflow by hand runs all of them.
 apks=$1; out=$2; suite=$3; amount=$4; pkg=com.skygrade.app
 mkdir -p "$out"
@@ -9,6 +9,7 @@ case "$suite-$amount" in
   colour-*) tests="$pkg.GradeEffectTest" ;;
   look-core) tests="$pkg.AdjustTest,$pkg.LutTest#importFromFiles_compareByFinger_andSwitchLooks" ;;
   look-all) tests="$pkg.AdjustTest,$pkg.LutTest" ;;
+  export-*) tests="$pkg.ExportTest" ;;
   play-core)
     tests="$pkg.LutTest#lutStaysOn_whilePlaying_scrubbing_andInLandscape"
     tests+=",$pkg.PlaybackTest#galleryImport_play_pause_scrub_replay_andOriginalUntouched" ;;

@@ -1,0 +1,145 @@
+package com.skygrade.app
+
+import android.content.ContentResolver
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Bundle
+import android.provider.MediaStore
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.uiautomator.By
+import com.skygrade.app.grade.CubeLut
+import com.skygrade.app.grade.Tool
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import kotlin.math.abs
+
+/** Trims with a finger, exports, then opens the saved file and checks what's really in it. */
+@RunWith(AndroidJUnit4::class)
+class ExportTest : DeviceTest() {
+
+    private class Track(val format: MediaFormat, val samples: Int)
+
+    private fun tracks(uri: Uri): Map<String, Track> {
+        val extractor = MediaExtractor().apply { setDataSource(context, uri, null) }
+        val found = (0 until extractor.trackCount).associate { i ->
+            val format = extractor.getTrackFormat(i)
+            extractor.selectTrack(i)
+            extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+            var n = 0
+            while (extractor.sampleTrackIndex >= 0) { n++; extractor.advance() }
+            extractor.unselectTrack(i)
+            format.getString(MediaFormat.KEY_MIME)!!.substringBefore('/') to Track(format, n)
+        }
+        extractor.release()
+        return found
+    }
+
+    private fun frame(uri: Uri, ms: Long) = MediaMetadataRetriever().use {
+        it.setDataSource(context, uri)
+        it.getFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST)!!
+    }
+
+    private fun duration(uri: Uri) = MediaMetadataRetriever().use {
+        it.setDataSource(context, uri)
+        it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+    }
+
+    private fun waitForExport(): ExportState {
+        waitUntil("export finished", 300_000) { vm { it.export.value !is ExportState.Running } }
+        return vm { it.export.value }!!.also { if (it is ExportState.Done) added += it.video }
+    }
+
+    /** Every video of ours in the album, finished or not. */
+    private fun albumSize() = context.contentResolver.query(
+        MediaStore.Video.Media.EXTERNAL_CONTENT_URI, arrayOf("_id"), Bundle().apply {
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "relative_path LIKE 'Movies/SkyGrade/%'")
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+        }, null)!!.use { it.count }
+
+    @Test fun trimAndExport_keepsSizeRateAndSound_andMatchesTheLook() {
+        val source = addToGallery("portrait.mp4")
+        val before = hash(source)
+        openAndWait(source)
+        val file = instrumentation.context.assets.open("SkyGrade-Starter.cube").readBytes()
+        vm { it.importLuts(listOf(Uri.fromFile(File(context.cacheDir, "SkyGrade-Starter.cube").apply { writeBytes(file) }))) }
+        waitUntil("LUT on") { vm { !it.luts.value.busy && it.luts.value.active != null } }
+        vm { it.setAdjust(Tool.Exposure, 0.5f); it.setAdjust(Tool.Contrast, 0.3f); it.setAdjust(Tool.Saturation, 0.2f) }
+
+        find(By.text("Trim")).click()
+        val bar = find(By.desc("Trim slider")).visibleBounds
+        fun x(f: Float) = (bar.left + bar.width() * (0.03f + 0.94f * f)).toInt()
+        device.drag(x(0f), bar.centerY(), x(0.3f), bar.centerY(), 40)
+        device.drag(x(1f), bar.centerY(), x(0.8f), bar.centerY(), 40)
+        Thread.sleep(1500)
+        val trim = vm { it.trim.value }!!
+        val whole = vm { it.state.value.durationMs }
+        assertTrue("$trim of $whole", abs(trim.start - whole * 0.3) < 300 && abs(trim.end - whole * 0.8) < 300)
+        shot("30_trim")
+
+        // The preview starts and stops where the export will.
+        find(By.desc("Play")).click()
+        find(By.desc("Replay"), 60_000)
+        val stopped = vm { it.player.currentPosition }
+        assertTrue("stopped at $stopped, not ${trim.end}", stopped in trim.end..trim.end + 500)
+
+        find(By.text("Export")).click()
+        find(By.text("Exporting your video"))
+        waitUntil("some progress", 120_000) { vm { (it.export.value as? ExportState.Running)?.progress ?: 1f } > 0.05f }
+        shot("31_exporting")
+        val saved = (waitForExport() as ExportState.Done).video
+        find(By.text("Saved to your gallery"))
+        shot("32_saved")
+
+        val old = tracks(source)
+        val new = tracks(saved)
+        val video = new.getValue("video")
+        assertEquals(setOf(1080, 1920), setOf(video.format.getInteger(MediaFormat.KEY_WIDTH), video.format.getInteger(MediaFormat.KEY_HEIGHT)))
+        val expectedFrames = trim.length * 29.97 / 1000
+        assertTrue("${video.samples} frames, expected $expectedFrames", abs(video.samples - expectedFrames) <= 2)
+        assertTrue("length ${duration(saved)}, expected ${trim.length}", abs(duration(saved) - trim.length) < 120)
+        for (key in listOf(MediaFormat.KEY_MIME)) assertEquals(old.getValue("audio").format.getString(key), new.getValue("audio").format.getString(key))
+        for (key in listOf(MediaFormat.KEY_SAMPLE_RATE, MediaFormat.KEY_CHANNEL_COUNT))
+            assertEquals(old.getValue("audio").format.getInteger(key), new.getValue("audio").format.getInteger(key))
+
+        // Same frame from both files: the saved one must be the original plus the look on screen.
+        val lut = CubeLut.parse(file.inputStream())
+        val look = vm { it.adjust.value }
+        val was = frame(source, trim.start + 500)
+        val now = frame(saved, 500)
+        assertEquals(was.width to was.height, now.width to now.height)
+        val error = difference(was, now, 0f, 1f) { grade(colour(it), lut, look) }
+        android.util.Log.i("SkyGradeTest", "export colour error $error, frames ${video.samples}, $trim")
+        save("33_exported_frame", now)
+        assertTrue("exported colours are off by $error of 255", error < 6.0)
+        assertEquals("the original file must never change", before, hash(source))
+
+        // Editing carries on afterwards, and cancelling leaves nothing behind.
+        find(By.text("Keep editing")).click()
+        val album = albumSize()
+        find(By.text("Export")).click()
+        find(By.text("Cancel")).click()
+        waitUntil("cancelled") { vm { it.export.value == null } }
+        waitUntil("unfinished file removed") { albumSize() == album }
+    }
+
+    @Test fun otherClips_exportAtFullSize_orSayWhyNot() {
+        openAndWait(addToGallery("wide_gamut_tag.mp4"))
+        vm { it.startExport() }
+        val small = tracks((waitForExport() as ExportState.Done).video).getValue("video").format
+        assertEquals(1280 to 720, small.getInteger(MediaFormat.KEY_WIDTH) to small.getInteger(MediaFormat.KEY_HEIGHT))
+        vm { it.dismissExport() }
+
+        // Emulators can't save 4K. The app must then refuse, never shrink the video.
+        openAndWait(addToGallery("flight_4k_8bit.mp4"))
+        vm { it.startExport() }
+        when (val result = waitForExport()) {
+            is ExportState.Done -> assertEquals(3840, tracks(result.video).getValue("video").format.getInteger(MediaFormat.KEY_WIDTH))
+            else -> find(By.text("This phone can't save this size"))
+        }
+        shot("34_4k_result")
+    }
+}

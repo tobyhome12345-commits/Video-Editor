@@ -117,7 +117,7 @@ private fun SideLabel(text: String) = Text(
 fun LutBar(luts: LutState, hdr: Boolean, onSelect: (LutEntry?) -> Unit, onImport: () -> Unit, onLibrary: () -> Unit) {
     if (hdr) {
         Text(
-            "This is an HDR clip, so LUTs and sliders are off. They work on D-Log and normal clips.",
+            "This is an HDR clip, so LUTs and colour sliders are off. You can still trim and export it.",
             Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Mist, fontSize = 14.sp,
         )
         return

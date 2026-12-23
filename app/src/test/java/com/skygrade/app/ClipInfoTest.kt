@@ -45,3 +45,11 @@ class ClipInfoTest {
         assertFalse(describePlaybackError(PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, null).canRetry)
     }
 }
+
+class ExportErrorTest {
+    @Test fun spaceErrorSaysHowMuch() {
+        val error = describeExportError(com.skygrade.app.grade.NotEnoughSpaceException(2_340_000_000), null)
+        assertTrue(error.detail, error.detail.contains("2.3 GB"))
+        assertEquals("1:05.4", formatTimeExact(65_432))
+    }
+}
