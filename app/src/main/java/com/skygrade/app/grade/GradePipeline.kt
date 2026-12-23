@@ -1,5 +1,6 @@
 package com.skygrade.app.grade
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
@@ -79,6 +80,9 @@ class GradeRenderersFactory(context: Context) : DefaultRenderersFactory(context)
             .setEventListener(eventListener)
             .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
         out += object : MediaCodecVideoRenderer(builder) {
+            // Media3 has no public way yet to redraw a paused frame or to pick the frame processor, so this
+            // uses one of its internal builders. Check this class again whenever Media3 is updated.
+            @SuppressLint("RestrictedApi")
             override fun createPlaybackVideoGraphWrapper(context: Context, control: VideoFrameReleaseControl) =
                 PlaybackVideoGraphWrapper.Builder(context, control)
                     .setVideoGraphFactory(SingleInputVideoGraph.Factory(GradeFrameProcessorFactory(canRedraw = true)))
