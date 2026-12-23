@@ -134,13 +134,23 @@ class LutTest : DeviceTest() {
 
         // If the video pipeline breaks, the app quietly starts again from the same spot with the same look.
         vm { it.pause(); it.scrubTo(2_000); it.endScrub() }
+        Thread.sleep(1500)
+        waitForPicture("graded frame at 2 seconds") { difference(original, it, 0.02f, 0.98f) > 15 }
+        val whole = picture()
         val broken = vm { it.player }
         vm { it.player.createMessage { _, _ -> throw IllegalStateException("Test glitch") }.send() }
         waitUntil("restarts itself") { vm { it.player !== broken && it.player.playbackState == Player.STATE_READY && !it.state.value.loading } }
         assertNull(vm { it.state.value.error })
         assertEquals(2_000L, vm { it.player.currentPosition })
-        Thread.sleep(1200)
-        assertTrue("still graded", difference(original, picture(), 0.02f, 0.98f) > 15)
+        waitForPicture("same picture after the restart") { difference(whole, it, 0.02f, 0.98f) < 1.5 }
+
+        // A tap on Play isn't forgotten, even if the player breaks at that very moment.
+        vm {
+            it.player.createMessage { _, _ -> throw IllegalStateException("Test glitch") }.send()
+            it.togglePlay()
+        }
+        waitUntil("plays after a restart") { vm { it.player.isPlaying && it.player.currentPosition > 2_200 } }
+        vm { it.pause() }
 
         vm { it.scrubTo(1_000); it.scrubTo(3_000); it.endScrub(); it.setSplit(0.5f) }
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }

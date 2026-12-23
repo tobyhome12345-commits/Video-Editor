@@ -110,6 +110,10 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private var recoveries = 0
     private var restarts = 0
     private var stoppedAtTrimEnd = false
+
+    /** What the user last asked for. A player that breaks can forget a tap on Play it hadn't got to yet. */
+    private var wantsToPlay = false
+    private var pictureMissing = false
     private var released = false
 
     /** Decoders that accepted the current clip but then couldn't play it. */
@@ -172,8 +176,13 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             _state.update { if (it.uri == uri) it.copy(name = name) else it }
         }
         player.setMediaItem(MediaItem.fromUri(uri), startMs)
-        player.playWhenReady = play
+        setPlaying(play)
         player.prepare()
+    }
+
+    private fun setPlaying(play: Boolean) {
+        wantsToPlay = play
+        player.playWhenReady = play
     }
 
     fun close() {
@@ -195,12 +204,11 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private fun restart() {
         val uri = _state.value.uri ?: return
         val position = clipPosition()
-        val play = player.playWhenReady
         trackPosition(false)
         player.release()
         player = newPlayer()
         player.setMediaItem(MediaItem.fromUri(uri), position)
-        player.playWhenReady = play
+        player.playWhenReady = wantsToPlay
         player.prepare()
     }
 
@@ -219,14 +227,14 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         if (ended || (outside && !player.playWhenReady)) {
             stoppedAtTrimEnd = false
             player.seekTo(start)
-            player.play()
+            setPlaying(true)
         } else {
-            player.playWhenReady = !player.playWhenReady
+            setPlaying(!player.playWhenReady)
         }
     }
 
     fun pause() {
-        player.pause()
+        setPlaying(false)
         saved[KEY_POSITION] = player.currentPosition
     }
 
@@ -246,7 +254,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     fun trimTo(start: Long, end: Long, showStart: Boolean) {
         val duration = _state.value.durationMs
         if (duration <= 0) return
-        player.pause()
+        setPlaying(false)
         val shortest = minOf(MIN_TRIM_MS, duration)
         val new = if (showStart) Trim(start.coerceIn(0, end - shortest), end) else Trim(start, end.coerceIn(start + shortest, duration))
         changeTrim(new.takeUnless { it.start == 0L && it.end == duration })
@@ -291,7 +299,10 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 _export.value = ExportState.Failed(describeExportError(e, format))
             } finally {
                 ExportService.stop(app)
-                if (!released) player.prepare()
+                if (!released) {
+                    pictureMissing = true
+                    player.prepare()
+                }
             }
         }
     }
@@ -406,6 +417,18 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
                 if (player.currentTracks.isEmpty) checkVideoTrack(player.currentTracks)
             }
+            showPicture()
+        }
+
+        override fun onSurfaceSizeChanged(width: Int, height: Int) {
+            pictureMissing = width > 0 && height > 0
+            showPicture()
+        }
+
+        /** Other apps' sound and unplugged headphones pause the clip too. */
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) wantsToPlay = playWhenReady
         }
 
         override fun onRenderedFirstFrame() {
@@ -441,6 +464,13 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     /** Leaving the app mid-frame can take too long and stop the player. The clip is fine, so quietly start it again. */
     private fun recoverFromTimeout(error: PlaybackException): Boolean =
         error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT && recoveries++ < 3
+
+    /** A new surface starts out black. While playing the next frame fills it, but a paused clip has to draw its frame again. */
+    private fun showPicture() {
+        if (!pictureMissing || player.playbackState != Player.STATE_READY) return
+        pictureMissing = false
+        if (!player.playWhenReady) player.seekTo(player.currentPosition)
+    }
 
     /** Something broke inside the video pipeline, rather than with the clip. */
     private fun isGlitch(error: PlaybackException): Boolean =
@@ -494,7 +524,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                     if (end != null && player.currentPosition >= end && !player.isScrubbingModeEnabled) {
                         // The preview stops where the exported video will.
                         stoppedAtTrimEnd = true
-                        player.pause()
+                        setPlaying(false)
                     }
                     delay(33)
                 }

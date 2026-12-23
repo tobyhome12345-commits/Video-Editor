@@ -86,6 +86,7 @@ class ExportTest : DeviceTest() {
         val stopped = vm { it.player.currentPosition }
         assertTrue("stopped at $stopped, not ${trim.end}", stopped in trim.end..trim.end + 500)
 
+        waitUntilNotBlack()
         find(By.text("Export")).click()
         find(By.text("Exporting your video"))
         waitUntil("some progress", 120_000) { vm { (it.export.value as? ExportState.Running)?.progress ?: 1f } > 0.05f }
@@ -101,7 +102,7 @@ class ExportTest : DeviceTest() {
         val expectedFrames = trim.length * 29.97 / 1000
         assertTrue("${video.samples} frames, expected $expectedFrames", abs(video.samples - expectedFrames) <= 2)
         assertTrue("length ${duration(saved)}, expected ${trim.length}", abs(duration(saved) - trim.length) < 120)
-        for (key in listOf(MediaFormat.KEY_MIME)) assertEquals(old.getValue("audio").format.getString(key), new.getValue("audio").format.getString(key))
+        assertEquals(old.getValue("audio").format.getString(MediaFormat.KEY_MIME), new.getValue("audio").format.getString(MediaFormat.KEY_MIME))
         for (key in listOf(MediaFormat.KEY_SAMPLE_RATE, MediaFormat.KEY_CHANNEL_COUNT))
             assertEquals(old.getValue("audio").format.getInteger(key), new.getValue("audio").format.getInteger(key))
 
@@ -119,6 +120,8 @@ class ExportTest : DeviceTest() {
 
         // Editing carries on afterwards, and cancelling leaves nothing behind.
         find(By.text("Keep editing")).click()
+        waitUntilNotBlack()
+        shot("35_back_to_editing")
         val album = albumSize()
         find(By.text("Export")).click()
         find(By.text("Cancel")).click()

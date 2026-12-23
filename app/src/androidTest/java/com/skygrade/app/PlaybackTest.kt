@@ -47,8 +47,7 @@ class PlaybackTest : DeviceTest() {
         val position = vm { it.player.currentPosition }
         assertTrue("dragged to 75% of 6s but landed on $position", position in 4_000..5_000)
         assertFalse(vm { it.player.isScrubbingModeEnabled })
-        val late = picture()
-        assertTrue("picture must change when scrubbing: ${difference(early, late)}", difference(early, late) > 1.5)
+        waitForPicture("picture changes when scrubbing") { difference(early, it) > 1.5 }
         shot("3_scrubbed")
 
         // Plays on from there to the end, then replays.
@@ -116,6 +115,7 @@ class PlaybackTest : DeviceTest() {
         assertFalse(vm { it.player.playWhenReady })
         context.startActivity(context.packageManager.getLaunchIntentForPackage(context.packageName)!!)
         val play = find(By.desc("Play"))
+        waitUntilNotBlack()
         shot("9_back_in_app")
         play.click()
         find(By.desc("Pause"))

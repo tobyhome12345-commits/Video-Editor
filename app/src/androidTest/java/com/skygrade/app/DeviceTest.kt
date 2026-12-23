@@ -115,6 +115,16 @@ abstract class DeviceTest {
         Thread.sleep(1500)
     }
 
+    /**
+     * Waits for the right picture. When Media3 waits for a lost frame it gives up after half a second on
+     * a phone, but only after 20 seconds on an emulator.
+     */
+    protected fun waitForPicture(what: String, check: (Bitmap) -> Boolean) = waitUntil(what, 45_000) { check(picture()) }
+
+    protected fun waitUntilNotBlack() = waitForPicture("picture is showing") {
+        difference(it, Bitmap.createBitmap(it.width, it.height, Bitmap.Config.ARGB_8888)) > 25
+    }
+
     /** The middle of the screen, where the picture is. */
     protected fun picture(): Bitmap {
         val full = instrumentation.uiAutomation.takeScreenshot()

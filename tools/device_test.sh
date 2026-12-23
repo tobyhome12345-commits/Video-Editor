@@ -12,7 +12,7 @@ case "$suite-$amount" in
   export-*) tests="$pkg.ExportTest" ;;
   play-core)
     tests="$pkg.LutTest#lutStaysOn_whilePlaying_scrubbing_andInLandscape"
-    tests+=",$pkg.PlaybackTest#galleryImport_play_pause_scrub_replay_andOriginalUntouched" ;;
+    tests+=",$pkg.PlaybackTest#galleryImport_play_pause_scrub_replay_andOriginalUntouched,$pkg.PlaybackTest#leavingTheApp_pauses_andComesBack" ;;
   play-all) tests="$pkg.PlaybackTest" ;;
   *) echo "Unknown suite: $suite-$amount"; exit 2 ;;
 esac
