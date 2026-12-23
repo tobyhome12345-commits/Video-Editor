@@ -3,6 +3,7 @@ package com.skygrade.app
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -27,8 +28,14 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -43,12 +50,17 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skygrade.app.grade.LutEntry
+import com.skygrade.app.grade.LutPreviews
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -135,7 +147,10 @@ private fun SideLabel(text: String) = Text(
 
 /** One tap to try each look. */
 @Composable
-fun LutBar(luts: LutState, hdr: Boolean, onSelect: (LutEntry?) -> Unit, onImport: () -> Unit, onLibrary: () -> Unit) {
+fun LutBar(
+    luts: LutState, previews: LutPreviews, hdr: Boolean, landscape: Boolean,
+    onSelect: (LutEntry?) -> Unit, onImport: () -> Unit, onLibrary: () -> Unit,
+) {
     if (hdr) {
         Text(
             "This is an HDR clip, so LUTs and colour sliders are off. You can still trim and export it.",
@@ -160,8 +175,74 @@ fun LutBar(luts: LutState, hdr: Boolean, onSelect: (LutEntry?) -> Unit, onImport
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                item("none") { Chip("No LUT", selected = luts.active == null) { onSelect(null) } }
-                items(luts.library, { it.id }) { lut -> Chip(lut.name, selected = luts.active?.id == lut.id) { onSelect(lut) } }
+                item("none") { LutCard("No LUT", null, previews, landscape, luts.active == null) { onSelect(null) } }
+                items(luts.library, { it.id }) { lut -> LutCard(lut.name, lut, previews, landscape, luts.active?.id == lut.id) { onSelect(lut) } }
+            }
+        }
+    }
+}
+
+/** A look to pick, with small pictures of what it does. */
+@Composable
+private fun LutCard(name: String, lut: LutEntry?, previews: LutPreviews, landscape: Boolean, selected: Boolean, onClick: () -> Unit) {
+    val text by animateColorAsState(if (selected) Ink else Color.White, Motion.quick(), label = "text")
+    // The highlight springs out from the pictures, and gives the whole card a little bounce when it lands.
+    val picked = animateFloatAsState(if (selected) 1f else 0f, Motion.bouncy(), label = "picked")
+    val touch = remember { MutableInteractionSource() }
+    Column(
+        Modifier.width(52.dp * LutPreviews.SCENES + 6.dp).pressable(touch).graphicsLayer {
+            val bounce = 1f + 0.5f * (picked.value - 1f).coerceAtLeast(0f)
+            scaleX = bounce; scaleY = bounce
+        }.clip(RoundedCornerShape(14.dp)).drawBehind {
+            drawRect(Color(0xFF2A2D32).copy(alpha = 0.85f))
+            val part = picked.value.coerceIn(0f, 1f)
+            if (part > 0f) {
+                val filled = Size(size.width * (0.8f + 0.2f * part), size.height * (0.8f + 0.2f * part))
+                drawRoundRect(Amber, Offset((size.width - filled.width) / 2, (size.height - filled.height) / 2), filled,
+                    CornerRadius(14.dp.toPx()), alpha = part)
+            }
+        }
+            .clickable(touch, ripple(), role = Role.Button, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Slimmer in landscape, where it covers the video.
+        LutScenes(lut, previews, Modifier.fillMaxWidth().height(if (landscape) 34.dp else 52.dp).clip(RoundedCornerShape(11.dp)))
+        Text(
+            name, Modifier.padding(horizontal = 3.dp, vertical = 3.dp), color = text, fontSize = 12.sp, lineHeight = 16.sp,
+            // Names from the same pack often only differ at the end.
+            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+        )
+    }
+}
+
+/** The example photos with this LUT on them, or as they came out of the camera for null. */
+@Composable
+private fun LutScenes(lut: LutEntry?, previews: LutPreviews, modifier: Modifier, gap: Dp = 0.dp, corner: Dp = 0.dp) {
+    val picture by produceState(previews.readyNow(lut)?.asImageBitmap(), lut?.id) { value = previews.load(lut)?.asImageBitmap() }
+    // Fades in when it had to be made first. One that's ready is just there, so scrolling stays calm.
+    val shown = animateFloatAsState(if (picture == null) 0f else 1f, Motion.medium(), label = "preview")
+    Canvas(modifier) {
+        val count = LutPreviews.SCENES
+        val cell = Size((size.width - gap.toPx() * (count - 1)) / count, size.height)
+        for (n in 0 until count) {
+            val left = n * (cell.width + gap.toPx())
+            val place = Path().apply { addRoundRect(RoundRect(Rect(Offset(left, 0f), cell), CornerRadius(corner.toPx()))) }
+            clipPath(place) {
+                drawRect(Color.White.copy(alpha = 0.06f), Offset(left, 0f), cell)
+                val image = picture ?: return@clipPath
+                // The middle of the photo, as much as fits this shape.
+                val photo = image.width / count
+                val scale = minOf(photo / cell.width, image.height / cell.height)
+                val cut = IntSize((cell.width * scale).toInt(), (cell.height * scale).toInt())
+                // Rounded outwards, so no thin line shows between two photos.
+                val from = floor(left).toInt()
+                drawImage(
+                    image, IntOffset(n * photo + (photo - cut.width) / 2, (image.height - cut.height) / 2), cut,
+                    IntOffset(from, 0), IntSize(ceil(left + cell.width).toInt() - from, ceil(cell.height).toInt()),
+                    alpha = shown.value, filterQuality = FilterQuality.Medium,
+                )
             }
         }
     }
@@ -221,26 +302,21 @@ fun Sheet(open: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.(
 
 @Composable
 fun LutLibrarySheet(
-    open: Boolean, luts: LutState, onSelect: (LutEntry?) -> Unit, onDelete: (LutEntry) -> Unit, onImport: () -> Unit, onClose: () -> Unit,
+    open: Boolean, luts: LutState, previews: LutPreviews, onSelect: (LutEntry?) -> Unit, onDelete: (LutEntry) -> Unit, onImport: () -> Unit, onClose: () -> Unit,
 ) {
     var deleting by remember { mutableStateOf<LutEntry?>(null) }
     Sheet(open, onClose) {
         Text("LUT library", Modifier.padding(horizontal = 24.dp), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(12.dp))
         LazyColumn(Modifier.weight(1f, fill = false)) {
+            item("none") {
+                LibraryRow("No LUT", "Straight from the camera", null, previews, luts.active == null, Modifier, { onSelect(null) })
+            }
             items(luts.library, { it.id }) { lut ->
-                val active = lut.id == luts.active?.id
-                Row(
-                    Modifier.animateItem(Motion.quick(), Motion.soft(), Motion.quick()).fillMaxWidth().clickable { onSelect(lut) }.padding(start = 24.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                LibraryRow(
+                    lut.name, "${lut.size} point", lut, previews, lut.id == luts.active?.id,
+                    Modifier.animateItem(Motion.quick(), Motion.soft(), Motion.quick()), { onSelect(lut) },
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(lut.name, color = if (active) Amber else Color.White, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("${lut.size} point", color = Mist, fontSize = 13.sp)
-                    }
-                    AnimatedVisibility(active, enter = Motion.popIn, exit = Motion.popOut) {
-                        Icon(painterResource(R.drawable.ic_check), "In use", Modifier.padding(horizontal = 8.dp).size(22.dp), tint = Amber)
-                    }
                     IconButton({ deleting = lut }) {
                         Icon(painterResource(R.drawable.ic_delete), "Delete ${lut.name}", Modifier.size(22.dp), tint = Mist)
                     }
@@ -271,6 +347,25 @@ fun LutLibrarySheet(
             dismissButton = { TextButton({ deleting = null }) { Text("Keep it") } },
         )
     }
+}
+
+@Composable
+private fun LibraryRow(
+    name: String, detail: String, lut: LutEntry?, previews: LutPreviews, active: Boolean, modifier: Modifier,
+    onClick: () -> Unit, action: @Composable () -> Unit = {},
+) = Column(modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp)) {
+    Row(Modifier.heightIn(min = 48.dp).padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(name, color = if (active) Amber else Color.White, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(detail, color = Mist, fontSize = 13.sp)
+        }
+        AnimatedVisibility(active, enter = Motion.popIn, exit = Motion.popOut) {
+            Icon(painterResource(R.drawable.ic_check), "In use", Modifier.padding(horizontal = 8.dp).size(22.dp), tint = Amber)
+        }
+        action()
+    }
+    // Three photos of 4:3 next to each other.
+    LutScenes(lut, previews, Modifier.padding(horizontal = 24.dp).widthIn(max = 560.dp).fillMaxWidth().aspectRatio(4.1f), gap = 6.dp, corner = 10.dp)
 }
 
 @Composable

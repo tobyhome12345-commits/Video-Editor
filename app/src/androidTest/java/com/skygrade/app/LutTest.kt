@@ -86,6 +86,38 @@ class LutTest : DeviceTest() {
         assertTrue("back to the original", difference(original, picture(), 0.02f, 0.98f) < 1.5)
     }
 
+    @Test fun previews_showEachLook_beforePickingIt() {
+        importAll(*instrumentation.context.assets.list("")!!.filter { it.endsWith(".cube") }.map { name ->
+            Uri.fromFile(File(context.cacheDir, name).apply { writeBytes(instrumentation.context.assets.open(name).readBytes()) })
+        }.toTypedArray(), lutFile(17, "Odd 17.cube"))
+        openAndWait(addToGallery("flight_4k_8bit.mp4"))
+        vm { it.selectLut(null) }
+        val previews = vm { it.previews }
+        val odd = vm { v -> v.luts.value.library.first { it.size == 17 } }
+        val (plain, looked) = kotlinx.coroutines.runBlocking { previews.load(null)!! to previews.load(odd)!! }
+        var off = 0f
+        for (x in 5 until plain.width step 53) for (y in 5 until plain.height step 31) {
+            val want = colour(plain.getPixel(x, y)).let { testLut(17).lookUp(it[0], it[1], it[2]) }
+            val got = colour(looked.getPixel(x, y))
+            for (c in 0..2) off = maxOf(off, kotlin.math.abs(want[c] - got[c]))
+        }
+        assertTrue("preview is off by $off", off < 0.01f)
+        waitUntil("all previews made") { vm { v -> v.luts.value.library.take(2).all { previews.readyNow(it) != null } } }
+        Thread.sleep(1000)
+        shot("16_preview_cards")
+        assertNull("only looking so far", vm { it.luts.value.active })
+        find(By.text("LUT library")).click()
+        find(By.text("Straight from the camera"))
+        Thread.sleep(4000)
+        shot("17_preview_library")
+        find(By.text("SkyGrade-Vibrant-Golden")).click()
+        waitUntil("picked") { vm { it.luts.value.active?.name } == "SkyGrade-Vibrant-Golden" }
+        device.pressBack()
+        waitUntil("sheet closed") { device.findObject(By.text("Import LUTs")) == null }
+        Thread.sleep(2500)
+        shot("18_preview_picked")
+    }
+
     @Test fun allThreeSizes_areExactOnScreen_andSavedForNextTime() {
         importAll(lutFile(17, "Sunset 17.cube"), lutFile(33, "Forest 33.cube"), lutFile(65, "Ocean 65.cube"))
         openAndWait(addToGallery("flight_4k_8bit.mp4"))

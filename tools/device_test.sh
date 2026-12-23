@@ -7,7 +7,7 @@ apks=$1; out=$2; suite=$3; amount=$4; pkg=com.skygrade.app
 mkdir -p "$out"
 case "$suite-$amount" in
   colour-*) tests="$pkg.GradeEffectTest" ;;
-  look-core) tests="$pkg.AdjustTest,$pkg.LutTest#importFromFiles_compareByFinger_andSwitchLooks" ;;
+  look-core) tests="$pkg.AdjustTest,$pkg.LutTest#importFromFiles_compareByFinger_andSwitchLooks,$pkg.LutTest#previews_showEachLook_beforePickingIt" ;;
   look-all) tests="$pkg.AdjustTest,$pkg.LutTest" ;;
   export-*) tests="$pkg.ExportTest" ;;
   motion-*) tests="$pkg.MotionTest" ;;

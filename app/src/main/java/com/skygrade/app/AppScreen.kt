@@ -241,7 +241,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
                     )
                     Spacer(Modifier.height(10.dp))
                 }
-                LutBar(luts, state.hdr, vm::selectLut, importLuts) { libraryOpen = true }
+                LutBar(luts, vm.previews, state.hdr, landscape, vm::selectLut, importLuts) { libraryOpen = true }
                 Spacer(Modifier.height(if (landscape) 4.dp else 10.dp))
                 AdjustBar(
                     adjust, luts.active != null, state.hdr, landscape, trim, state.durationMs,
@@ -249,7 +249,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
                 ) { adjusting = it }
             }) { scrubbing = it }
         }
-        LutLibrarySheet(libraryOpen, luts, vm::selectLut, vm::deleteLut, importLuts) { libraryOpen = false }
+        LutLibrarySheet(libraryOpen, luts, vm.previews, vm::selectLut, vm::deleteLut, importLuts) { libraryOpen = false }
         StabSheet(advancedOpen, stab, vm::setStab, vm::chooseLens) { advancedOpen = false }
         LensSheet(stab.choosingLens, state.gyro?.camera, stab.lenses, vm::searchLenses, vm::pickLens)
         stab.problem?.let { StabProblemDialog(it, vm::dismissStabProblem) }

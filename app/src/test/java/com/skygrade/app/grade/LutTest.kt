@@ -38,6 +38,18 @@ class LutTest {
         assertEquals(33, File("../luts/SkyGrade-Starter.cube").inputStream().use(CubeLut::parse).size)
     }
 
+    @Test fun previewsBlendBetweenPoints() {
+        // Swaps red and blue, so a mixed-up axis or channel shows. Straight lines between points keep it exact.
+        val swap = FloatArray(8 * 3)
+        for (i in 0..7) { swap[i * 3] = (i shr 2).toFloat(); swap[i * 3 + 1] = (i shr 1 and 1).toFloat(); swap[i * 3 + 2] = (i and 1).toFloat() }
+        val pixels = intArrayOf(0xFF102030.toInt(), 0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0x80C80A64.toInt())
+        CubeLut(2, swap, FloatArray(3), FloatArray(3) { 1f }).applyTo(pixels)
+        assertArrayEquals(intArrayOf(0xFF302010.toInt(), 0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0x80640AC8.toInt()), pixels)
+        val halved = intArrayOf(0xFFC86432.toInt())
+        CubeLut(2, swap, FloatArray(3), FloatArray(3) { 2f }).applyTo(halved)
+        assertArrayEquals(intArrayOf(0xFF193264.toInt()), halved)
+    }
+
     @Test fun explainsWhatIsWrong() {
         assertTrue(problem("hello there").contains("isn't a .cube"))
         assertTrue(problem("LUT_1D_SIZE 1024\n0 0 0").contains("1D LUT"))

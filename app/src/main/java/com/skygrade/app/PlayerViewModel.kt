@@ -38,6 +38,7 @@ import com.skygrade.app.grade.LutEntry
 import com.skygrade.app.grade.LutException
 import com.skygrade.app.grade.LutFade
 import com.skygrade.app.grade.LutLibrary
+import com.skygrade.app.grade.LutPreviews
 import com.skygrade.app.grade.Steady
 import com.skygrade.app.grade.Tool
 import com.skygrade.app.grade.Trim
@@ -118,6 +119,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     val position = _position.asStateFlow()
 
     private val library = LutLibrary(File(app.filesDir, "luts"))
+    val previews = LutPreviews(app, library)
     private val grade = GradeSettings()
     private val gyroReader = GyroReader(app)
     private val _luts = MutableStateFlow(LutState())
@@ -543,7 +545,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     fun deleteLut(entry: LutEntry) {
         if (_luts.value.active?.id == entry.id) selectLut(null)
         viewModelScope.launch {
-            val entries = withContext(Dispatchers.IO) { library.delete(entry.id); library.list() }
+            val entries = withContext(Dispatchers.IO) { library.delete(entry.id); previews.delete(entry); library.list() }
             _luts.update { it.copy(library = entries) }
         }
     }
@@ -799,6 +801,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     override fun onCleared() {
         released = true
         forgetGyro()
+        previews.close()
         player.release()
     }
 

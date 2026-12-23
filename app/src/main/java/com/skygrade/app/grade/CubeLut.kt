@@ -10,6 +10,41 @@ class LutException(message: String) : Exception(message)
 /** A 3D colour lookup table. [rgb] holds size³ colours, red changing fastest, the same order as in a .cube file. */
 class CubeLut(val size: Int, val rgb: FloatArray, val domainMin: FloatArray, val domainMax: FloatArray) {
 
+    /** Puts a picture (ARGB pixels) through the LUT, blending between its points the same way the GPU does. */
+    fun applyTo(pixels: IntArray) {
+        // Where each of the 256 levels lands: the point below it, and how far it is to the next one.
+        val below = Array(3) { IntArray(256) }
+        val part = Array(3) { FloatArray(256) }
+        for (c in 0..2) for (level in 0..255) {
+            val at = ((level / 255f - domainMin[c]) / (domainMax[c] - domainMin[c])).coerceIn(0f, 1f) * (size - 1)
+            below[c][level] = at.toInt().coerceAtMost(size - 2)
+            part[c][level] = at - below[c][level]
+        }
+        val nextG = size * 3
+        val nextB = size * size * 3
+        for (n in pixels.indices) {
+            val pixel = pixels[n]
+            val r = pixel shr 16 and 255
+            val g = pixel shr 8 and 255
+            val b = pixel and 255
+            val fr = part[0][r]
+            val fg = part[1][g]
+            val fb = part[2][b]
+            val at = below[0][r] * 3 + below[1][g] * nextG + below[2][b] * nextB
+            var out = pixel ushr 24
+            for (c in 0..2) {
+                val i = at + c
+                val near = mix(mix(rgb[i], rgb[i + 3], fr), mix(rgb[i + nextG], rgb[i + nextG + 3], fr), fg)
+                val j = i + nextB
+                val far = mix(mix(rgb[j], rgb[j + 3], fr), mix(rgb[j + nextG], rgb[j + nextG + 3], fr), fg)
+                out = (out shl 8) or (mix(near, far, fb).coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+            }
+            pixels[n] = out
+        }
+    }
+
+    private fun mix(a: Float, b: Float, part: Float) = a + (b - a) * part
+
     companion object {
         const val MIN_SIZE = 2
         const val MAX_SIZE = 65
