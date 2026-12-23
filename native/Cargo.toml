@@ -27,5 +27,8 @@ libc = "0.2"
 [profile.release]
 opt-level = 3
 strip = true
+# Leaves out everything the app never calls. examples/frames.rs shows that the results stay exactly the same.
+lto = "fat"
+codegen-units = 1
 # A bug in here must reach Kotlin as an error, not close the app.
 panic = "unwind"

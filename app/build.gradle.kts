@@ -25,7 +25,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Leaves out the parts of libraries the app never uses, which is most of them.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "keep.pro", "keep-tests.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
     }

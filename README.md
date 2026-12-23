@@ -31,6 +31,8 @@ Each LUT shows what it does to three example log photos before you pick it. They
 
 The sliders are made for D-Log M from a DJI Avata 2. DJI doesn't publish that curve, so `tools/fit_dlog_m.py` measures it from DJI's own LUT.
 
+The release build leaves out unused library code (R8, and link-time optimisation for the stabiliser), and the published APK only has the phone's version of the stabiliser. `native/examples/frames.rs` checks that two builds of the stabiliser give exactly the same results.
+
 `tools/make_licences.py` refreshes the licences on the credits screen. Run it after changing `native/Cargo.toml`.
 
 ## Licence
