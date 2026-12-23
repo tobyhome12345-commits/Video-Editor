@@ -1,0 +1,39 @@
+package com.skygrade.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.graphics.Color
+
+val Ink = Color(0xFF08090B)
+val Panel = Color(0xFF15171B)
+val Amber = Color(0xFFFFB267)
+val Mist = Color(0xFF9BA3AB)
+
+class MainActivity : ComponentActivity() {
+    val viewModel: PlayerViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val clear = android.graphics.Color.TRANSPARENT
+        enableEdgeToEdge(SystemBarStyle.dark(clear), SystemBarStyle.dark(clear))
+        setContent {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Amber, onPrimary = Ink, background = Ink, surface = Panel,
+                    onBackground = Color.White, onSurface = Color.White, onSurfaceVariant = Mist,
+                )
+            ) { AppScreen(viewModel) }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) viewModel.pause()
+    }
+}

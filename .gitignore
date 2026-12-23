@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+.idea/
+.kotlin/
+*.apk
+# Signing material must never be committed
+*.jks
+*.keystore
+*.p12
+SIGNING_KEY*

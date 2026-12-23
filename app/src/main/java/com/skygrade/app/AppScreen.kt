@@ -1,0 +1,266 @@
+package com.skygrade.app
+
+import android.content.res.Configuration
+import android.view.SurfaceView
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+
+@Composable
+fun AppScreen(vm: PlayerViewModel) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { it?.let(vm::open) }
+    val files = rememberLauncherForActivityResult(OpenDocument()) { it?.let(vm::open) }
+    val pickGallery = { gallery.launch(PickVisualMediaRequest(PickVisualMedia.VideoOnly)) }
+    val pickFiles = { files.launch(arrayOf("video/*")) }
+
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        if (state.uri == null) HomeScreen(pickGallery, pickFiles)
+        else {
+            BackHandler(onBack = vm::close)
+            PlayerScreen(vm, state)
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(onGallery: () -> Unit, onFiles: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(0f to Ink, 0.55f to Color(0xFF10191D), 0.8f to Color(0xFF33251D), 1f to Color(0xFF6B3F22)))
+            .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(28.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Image(painterResource(R.drawable.ic_logo), null, Modifier.size(150.dp))
+        Text("SkyGrade", fontSize = 38.sp, fontWeight = FontWeight.Light, letterSpacing = 1.sp, color = Color.White)
+        Spacer(Modifier.height(8.dp))
+        Text("Bring your D-Log footage to life", fontSize = 16.sp, color = Mist, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(44.dp))
+        val wide = Modifier.widthIn(max = 420.dp).fillMaxWidth().height(58.dp)
+        Button(onGallery, wide, shape = RoundedCornerShape(18.dp)) { ButtonLabel(R.drawable.ic_gallery, "Choose from gallery") }
+        Spacer(Modifier.height(12.dp))
+        FilledTonalButton(
+            onFiles, wide, shape = RoundedCornerShape(18.dp),
+            colors = ButtonDefaults.filledTonalButtonColors(Color.White.copy(alpha = 0.1f), Color.White),
+        ) { ButtonLabel(R.drawable.ic_folder, "Browse files") }
+        Spacer(Modifier.height(20.dp))
+        Text("Your original video is never changed", fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f))
+    }
+}
+
+@Composable
+private fun ButtonLabel(@DrawableRes icon: Int, text: String) {
+    Icon(painterResource(icon), null, Modifier.size(22.dp))
+    Spacer(Modifier.width(12.dp))
+    Text(text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+}
+
+@Composable
+private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var controls by remember(state.uri) { mutableStateOf(true) }
+    var scrubbing by remember { mutableStateOf(false) }
+
+    // In landscape the controls sit on top of the picture, so get them out of the way.
+    LaunchedEffect(controls, state.playing, scrubbing, landscape) {
+        if (landscape && controls && state.playing && !scrubbing) {
+            delay(3000)
+            controls = false
+        }
+    }
+    val showControls = controls || state.error != null
+    SystemBars(visible = showControls)
+    KeepScreenOn(state.playing && state.error == null)
+
+    Box(
+        Modifier.fillMaxSize().background(Color.Black).clickable(
+            remember { MutableInteractionSource() }, indication = null, onClickLabel = "Show or hide controls",
+        ) { controls = !controls },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (state.error == null) {
+            VideoSurface(vm, Modifier.aspectRatio(state.aspect, matchHeightConstraintsFirst = landscape))
+            if (state.loading) CircularProgressIndicator(color = Amber, strokeWidth = 3.dp)
+        } else {
+            ErrorCard(state.error, onRetry = vm::retry, onClose = vm::close)
+        }
+
+        AnimatedVisibility(showControls, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+            TopBar(state, vm::close)
+        }
+        AnimatedVisibility(
+            showControls && state.error == null, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut(),
+        ) {
+            Transport(vm, state) { scrubbing = it }
+        }
+    }
+}
+
+@Composable
+private fun VideoSurface(vm: PlayerViewModel, modifier: Modifier) {
+    AndroidView(
+        factory = { SurfaceView(it).also(vm.player::setVideoSurfaceView) },
+        modifier = modifier,
+        onRelease = vm.player::clearVideoSurfaceView,
+    )
+}
+
+private val barInsets
+    @Composable get() = WindowInsets.safeDrawing
+
+@Composable
+private fun TopBar(state: PlayerState, onClose: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
+            .windowInsetsPadding(barInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .padding(start = 8.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClose) { Icon(painterResource(R.drawable.ic_back), "Close clip", tint = Color.White) }
+        Spacer(Modifier.width(4.dp))
+        Column {
+            Text(state.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (state.details.isNotEmpty()) Text(state.details, color = Mist, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun Transport(vm: PlayerViewModel, state: PlayerState, onScrubbing: (Boolean) -> Unit) {
+    val position by vm.position.collectAsStateWithLifecycle()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
+            .windowInsetsPadding(barInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ScrubBar(
+            position, state.durationMs,
+            onScrub = { onScrubbing(true); vm.scrubTo(it) },
+            onDone = { vm.endScrub(); onScrubbing(false) },
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val time = TextStyle(fontSize = 14.sp, fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium)
+            Text(formatTime(position), Modifier.weight(1f), color = Color.White, style = time)
+            FilledIconButton(
+                vm::togglePlay, Modifier.size(64.dp), shape = CircleShape,
+                colors = IconButtonDefaults.filledIconButtonColors(Color.White, Ink),
+            ) {
+                val (icon, label) = when {
+                    state.ended -> R.drawable.ic_replay to "Replay"
+                    state.playing -> R.drawable.ic_pause to "Pause"
+                    else -> R.drawable.ic_play to "Play"
+                }
+                Icon(painterResource(icon), label, Modifier.size(32.dp))
+            }
+            Text(formatTime(state.durationMs), Modifier.weight(1f), color = Mist, style = time, textAlign = TextAlign.End)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScrubBar(position: Long, duration: Long, onScrub: (Long) -> Unit, onDone: () -> Unit) {
+    val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    Slider(
+        value = fraction,
+        onValueChange = { onScrub((it * duration).toLong()) },
+        onValueChangeFinished = onDone,
+        enabled = duration > 0,
+        modifier = Modifier.semantics {
+            contentDescription = "Scrub bar"
+            stateDescription = "${formatTime(position)} of ${formatTime(duration)}"
+        },
+        thumb = { Box(Modifier.size(20.dp).background(Amber, CircleShape)) },
+        track = {
+            Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.22f), CircleShape)) {
+                Box(Modifier.fillMaxWidth(it.value).fillMaxHeight().background(Amber, CircleShape))
+            }
+        },
+    )
+}
+
+@Composable
+private fun ErrorCard(error: ClipError, onRetry: () -> Unit, onClose: () -> Unit) {
+    Column(
+        Modifier.safeDrawingPadding().padding(24.dp).widthIn(max = 460.dp)
+            .background(Panel, RoundedCornerShape(24.dp)).verticalScroll(rememberScrollState()).padding(24.dp),
+    ) {
+        Text(error.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(10.dp))
+        Text(error.detail, color = Color.White.copy(alpha = 0.8f), fontSize = 15.sp, lineHeight = 22.sp)
+        Spacer(Modifier.height(10.dp))
+        Text(error.code, color = Mist, fontSize = 12.sp)
+        Spacer(Modifier.height(20.dp))
+        Button(onClose, Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) { Text("Choose another clip") }
+        if (error.canRetry) TextButton(onRetry, Modifier.fillMaxWidth().height(48.dp)) { Text("Try again") }
+    }
+}
+
+@Composable
+private fun SystemBars(visible: Boolean) {
+    val window = LocalActivity.current?.window ?: return
+    DisposableEffect(window, visible) {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (visible) bars.show(WindowInsetsCompat.Type.systemBars()) else bars.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose { bars.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+}
+
+@Composable
+private fun KeepScreenOn(on: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(view, on) {
+        view.keepScreenOn = on
+        onDispose { view.keepScreenOn = false }
+    }
+}
