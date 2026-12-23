@@ -40,6 +40,10 @@ jobs:
 
   device-test:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -60,10 +64,10 @@ jobs:
           cores: 4
           ram-size: 6144M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash tools/device_test.sh apks results
+          script: bash tools/device_test.sh apks results ${{ matrix.shard }} 2
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: device-test-results, path: results }
+        with: { name: "device-test-results-${{ matrix.shard }}", path: results }
 
   # Keeps the newest screenshots and test log in one prerelease, so they're easy to open.
   test-report:
@@ -75,7 +79,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
-        with: { name: device-test-results, path: results }
+        with: { pattern: device-test-results-*, path: results }
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -103,5 +107,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v0.1.${{ github.run_number }}" SkyGrade.apk --target "$GITHUB_SHA" --latest \
+          gh release create "v0.1.${{ github.run_number }}" SkyGrade.apk luts/*.cube --target "$GITHUB_SHA" --latest \
             --title "SkyGrade 0.1.${{ github.run_number }}" --notes "Tap **SkyGrade.apk** below to download, then open it to install."

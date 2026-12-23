@@ -1,0 +1,104 @@
+package com.skygrade.app
+
+import android.opengl.EGL14
+import android.opengl.GLES30
+import androidx.media3.common.GlTextureInfo
+import androidx.media3.common.util.GlUtil
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.skygrade.app.grade.GradeSettings
+import com.skygrade.app.grade.GradeShaderProgram
+import com.skygrade.app.grade.TenBitGlObjectsProvider
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
+
+/** Checks the exact colours the GPU produces, with 10 bits in and 10 bits out. */
+@RunWith(AndroidJUnit4::class)
+class GradeEffectTest {
+    private val gl = TenBitGlObjectsProvider()
+    private val display = GlUtil.getDefaultEglDisplay()
+    private val settings = GradeSettings()
+    private lateinit var shader: GradeShaderProgram
+    private lateinit var output: GlTextureInfo
+    private val width = 1024
+    private val height = 4
+
+    @Before fun setUp() {
+        val context = gl.createEglContext(display, 3, GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888)
+        gl.createFocusedPlaceholderEglSurface(context, display)
+        shader = GradeShaderProgram(settings, hdr = false)
+        output = gl.createBuffersForTexture(GlUtil.createTexture(width, height, false), width, height)
+    }
+
+    @After fun tearDown() {
+        shader.release()
+        EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+        gl.release(display)
+    }
+
+    /** Every 10-bit level on x, with the channels running in different directions. */
+    private fun input(x: Int, y: Int) = intArrayOf(x, (x * 7 + y * 300) % 1024, 1023 - x)
+
+    private fun draw(): Array<IntArray> {
+        val pixels = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
+        for (y in 0 until height) for (x in 0 until width) {
+            val (r, g, b) = input(x, y)
+            pixels.putInt(r or (g shl 10) or (b shl 20) or (3 shl 30))
+        }
+        pixels.rewind()
+        val frame = GlUtil.createTexture(width, height, false)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, frame)
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGB10_A2, width, height, 0,
+            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, pixels)
+
+        GlUtil.focusFramebufferUsingCurrentContext(output.fboId, width, height)
+        shader.drawFrame(frame, 0)
+        val read = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
+        GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, read)
+        GlUtil.checkGlError()
+        return Array(width * height) { val v = read.getInt(it * 4); intArrayOf(v and 1023, v shr 10 and 1023, v shr 20 and 1023) }
+    }
+
+    @Test fun withoutALut_every10BitLevelSurvives() {
+        val out = draw()
+        for (i in out.indices) assertArrayEquals("pixel $i", input(i % width, i / width), out[i])
+    }
+
+    @Test fun lutColoursMatchTheMaths_17_33_65() {
+        for (size in listOf(17, 33, 65)) {
+            val lut = testLut(size)
+            settings.lut = lut
+            val out = draw()
+            var worst = 0f
+            for (i in out.indices) {
+                val (r, g, b) = input(i % width, i / width)
+                val expected = lut.lookUp(r / 1023f, g / 1023f, b / 1023f)
+                for (c in 0..2) worst = maxOf(worst, abs(out[i][c] - expected[c] * 1023))
+            }
+            // Under one 8-bit step (4 of 1023), so no one could see it.
+            assertTrue("$size point LUT is off by $worst of 1023", worst < 4f)
+        }
+    }
+
+    @Test fun splitKeepsTheLeftSideOriginal() {
+        settings.lut = testLut(17)
+        val after = draw()
+        settings.split = 0.25f
+        val both = draw()
+        for (x in 0 until width) {
+            if (x < 256) assertArrayEquals("before, x=$x", input(x, 0), both[x])
+            else assertArrayEquals("after, x=$x", after[x], both[x])
+        }
+    }
+
+    @Test fun hdrClipsAreLeftAlone() {
+        settings.lut = testLut(17)
+        settings.bypass = true
+        assertArrayEquals(input(500, 0), draw()[500])
+    }
+}

@@ -5,9 +5,13 @@ Colour grading for D-Log drone footage, right on the phone and fully offline. Ko
 **[Download the latest APK](https://github.com/tobyhome12345-commits/Video-Editor/releases/latest/download/SkyGrade.apk)**
 
 - [x] Step 1: import a video and play it
-- [ ] Step 2: LUT library and before/after preview
+- [x] Step 2: LUT library and before/after preview
 - [ ] Step 3: LUT strength, exposure, contrast and saturation
 - [ ] Step 4: trim and export
+
+## Starter LUT
+
+`luts/SkyGrade-Starter.cube` turns D-Log into normal colour, for trying the app out. It comes with every release, and `tools/make_starter_lut.py` makes it.
 
 ## How it's built
 

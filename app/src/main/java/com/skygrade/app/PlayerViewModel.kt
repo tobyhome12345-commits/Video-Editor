@@ -9,15 +9,22 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ColorInfo
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
-import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.common.VideoFrameProcessor
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import com.skygrade.app.grade.GradeEffect
+import com.skygrade.app.grade.GradeRenderersFactory
+import com.skygrade.app.grade.GradeSettings
+import com.skygrade.app.grade.LutEntry
+import com.skygrade.app.grade.LutException
+import com.skygrade.app.grade.LutLibrary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -27,6 +34,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.CopyOnWriteArraySet
 
 data class PlayerState(
@@ -39,6 +47,17 @@ data class PlayerState(
     val playing: Boolean = false,
     val ended: Boolean = false,
     val error: ClipError? = null,
+    /** HDR clips play normally, but LUTs aren't made for them. */
+    val hdr: Boolean = false,
+)
+
+data class LutState(
+    val library: List<LutEntry> = emptyList(),
+    /** The LUT on screen, or null for the original look. */
+    val active: LutEntry? = null,
+    val busy: Boolean = false,
+    /** Something went wrong, in words for the user. */
+    val problem: String? = null,
 )
 
 /** Owns the player, so rotating the phone never interrupts the clip. The source file is only ever read. */
@@ -50,6 +69,16 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private val _position = MutableStateFlow(0L)
     val position = _position.asStateFlow()
 
+    private val library = LutLibrary(File(app.filesDir, "luts"))
+    private val grade = GradeSettings()
+    private val _luts = MutableStateFlow(LutState())
+    val luts = _luts.asStateFlow()
+
+    /** Where the before/after line sits across the picture, from 0 to 1. */
+    private val _split = MutableStateFlow(saved[KEY_SPLIT] ?: 0.5f)
+    val split = _split.asStateFlow()
+
+    private var lutJob: Job? = null
     private var ticker: Job? = null
     private var videoFormat: Format? = null
     private var formatSupported = true
@@ -64,7 +93,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     }
 
     val player: ExoPlayer = ExoPlayer.Builder(app)
-        .setRenderersFactory(DefaultRenderersFactory(app).setEnableDecoderFallback(true).setMediaCodecSelector(decoders))
+        .setRenderersFactory(GradeRenderersFactory(app).setEnableDecoderFallback(true).setMediaCodecSelector(decoders))
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true,
@@ -73,10 +102,14 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         .build()
 
     init {
-        // Route frames through Media3's GPU effect pipeline from day one. The LUT and the
-        // sliders slot in here later, and export uses the same effects.
-        player.setVideoEffects(emptyList())
+        grade.split = _split.value
+        player.setVideoEffects(listOf(GradeEffect(grade)))
         player.addListener(Events())
+        viewModelScope.launch {
+            val entries = withContext(Dispatchers.IO) { library.list() }
+            _luts.update { it.copy(library = entries) }
+            entries.find { it.id == saved.get<String>(KEY_LUT) }?.let(::selectLut)
+        }
         saved.get<Uri>(KEY_URI)?.let { open(it, saved[KEY_POSITION] ?: 0L, play = false) }
     }
 
@@ -144,16 +177,85 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         player.isScrubbingModeEnabled = false
     }
 
+    fun selectLut(entry: LutEntry?) {
+        lutJob?.cancel()
+        saved[KEY_LUT] = entry?.id
+        _luts.update { it.copy(active = entry) }
+        if (entry == null) {
+            grade.lut = null
+            redraw()
+            return
+        }
+        lutJob = viewModelScope.launch {
+            val lut = withContext(Dispatchers.IO) { runCatching { library.load(entry.id) } }
+            lut.onSuccess {
+                grade.lut = it
+                redraw()
+            }.onFailure {
+                selectLut(null)
+                _luts.update { it.copy(problem = "\u201c${entry.name}\u201d couldn't be opened. Try importing it again.") }
+            }
+        }
+    }
+
+    fun importLuts(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        _luts.update { it.copy(busy = true) }
+        viewModelScope.launch {
+            var added: LutEntry? = null
+            val problems = mutableListOf<String>()
+            for (uri in uris) {
+                val name = withContext(Dispatchers.IO) { fileName(uri) } ?: "This file"
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        library.import(name, checkNotNull(getApplication<Application>().contentResolver.openInputStream(uri)))
+                    }
+                }.onSuccess { added = it }.onFailure {
+                    val reason = (it as? LutException)?.message ?: "It couldn't be opened. Make sure it's saved on the phone."
+                    problems += "$name: $reason"
+                }
+            }
+            val entries = withContext(Dispatchers.IO) { library.list() }
+            _luts.update { it.copy(library = entries, busy = false, problem = problems.joinToString("\n\n").ifEmpty { null }) }
+            added?.let(::selectLut)
+        }
+    }
+
+    fun deleteLut(entry: LutEntry) {
+        if (_luts.value.active?.id == entry.id) selectLut(null)
+        viewModelScope.launch {
+            val entries = withContext(Dispatchers.IO) { library.delete(entry.id); library.list() }
+            _luts.update { it.copy(library = entries) }
+        }
+    }
+
+    fun dismissLutProblem() = _luts.update { it.copy(problem = null) }
+
+    fun setSplit(value: Float) {
+        val split = value.coerceIn(0f, 1f)
+        _split.value = split
+        saved[KEY_SPLIT] = split
+        grade.split = split
+        redraw()
+    }
+
+    /** While playing, the next frame picks up changes by itself. A paused frame needs a nudge. */
+    private fun redraw() {
+        if (!player.isPlaying) player.setVideoEffects(VideoFrameProcessor.REDRAW)
+    }
+
     private fun fail(error: ClipError) {
         player.stop()
         _state.update { it.copy(error = error, loading = false) }
     }
 
-    private fun displayName(uri: Uri): String = runCatching {
+    private fun fileName(uri: Uri): String? = runCatching {
         getApplication<Application>().contentResolver
             .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
     }.getOrNull()
+
+    private fun displayName(uri: Uri): String = fileName(uri)
         // The photo picker hides real file names and gives a bare number instead.
         ?.takeUnless { it.substringBeforeLast('.').all(Char::isDigit) }
         ?: "Your clip"
@@ -227,8 +329,10 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 val format = chosen.getTrackFormat(i)
                 videoFormat = format
                 formatSupported = chosen.isTrackSupported(i)
+                grade.bypass = ColorInfo.isTransferHdr(format.colorInfo)
                 // With GPU effects on, Media3 doesn't report the video size, so take the shape from the track.
-                _state.update { it.copy(details = format.summary(), aspect = format.displayAspect() ?: it.aspect) }
+                _state.update { it.copy(details = format.summary(), aspect = format.displayAspect() ?: it.aspect,
+                    hdr = grade.bypass) }
             }
         }
     }
@@ -252,5 +356,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private companion object {
         const val KEY_URI = "uri"
         const val KEY_POSITION = "position"
+        const val KEY_LUT = "lut"
+        const val KEY_SPLIT = "split"
     }
 }

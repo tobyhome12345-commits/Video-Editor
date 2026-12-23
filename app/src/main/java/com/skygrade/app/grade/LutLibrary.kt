@@ -1,0 +1,61 @@
+package com.skygrade.app.grade
+
+import java.io.File
+import java.io.InputStream
+import java.security.MessageDigest
+
+data class LutEntry(val id: String, val name: String, val size: Int)
+
+/**
+ * The saved LUTs, one file each in the app's private storage. Each file is the imported .cube with
+ * two comment lines on top for its name and size, so there's no separate index to get out of step.
+ */
+class LutLibrary(private val dir: File) {
+
+    fun list(): List<LutEntry> = dir.listFiles { f -> f.extension == "cube" }.orEmpty()
+        .mapNotNull(::readEntry)
+        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+
+    /** Checks the whole file before saving, so everything in the library is known to work. */
+    fun import(fileName: String, input: InputStream): LutEntry {
+        val bytes = input.use { it.readNBytes(MAX_BYTES + 1) }
+        if (bytes.size > MAX_BYTES) throw LutException("It's too big to be a LUT.")
+        if (bytes.size > 1 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte())
+            throw LutException("It's a ZIP file. Open it in My Files, tap Extract, then add the .cube files from inside.")
+        val lut = CubeLut.parse(bytes.inputStream())
+
+        // The same colours always get the same id, so adding a LUT twice doesn't make a copy.
+        val id = MessageDigest.getInstance("SHA-256").digest(bytes).take(8).joinToString("") { "%02x".format(it) }
+        val name = fileName.replace(Regex("\\.cube$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\p{Cntrl}"), " ").trim().take(80).ifEmpty { "My LUT" }
+        dir.mkdirs()
+        val temp = File(dir, "$id.tmp")
+        temp.outputStream().use {
+            it.write("$NAME$name\n$SIZE${lut.size}\n".toByteArray())
+            it.write(bytes)
+        }
+        if (!temp.renameTo(file(id))) throw LutException("It couldn't be saved. Check the phone has free space.")
+        return LutEntry(id, name, lut.size)
+    }
+
+    fun load(id: String): CubeLut = CubeLut.parse(file(id).inputStream())
+
+    fun delete(id: String) {
+        file(id).delete()
+    }
+
+    private fun file(id: String) = File(dir, "$id.cube")
+
+    private fun readEntry(file: File): LutEntry? = runCatching {
+        file.bufferedReader().use {
+            val name = it.readLine().removePrefix(NAME)
+            LutEntry(file.nameWithoutExtension, name, it.readLine().removePrefix(SIZE).toInt())
+        }
+    }.getOrNull()
+
+    private companion object {
+        const val NAME = "# SkyGrade name: "
+        const val SIZE = "# SkyGrade size: "
+        const val MAX_BYTES = 32 * 1024 * 1024
+    }
+}

@@ -30,6 +30,9 @@ android {
         }
     }
 
+    // The device tests import the starter LUT that people download.
+    sourceSets["androidTest"].assets.srcDir("../luts")
+
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

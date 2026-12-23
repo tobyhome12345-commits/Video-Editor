@@ -7,6 +7,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
@@ -104,10 +105,17 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var controls by remember(state.uri) { mutableStateOf(true) }
     var scrubbing by remember { mutableStateOf(false) }
+    var comparing by remember { mutableStateOf(false) }
+    var libraryOpen by remember { mutableStateOf(false) }
+    val luts by vm.luts.collectAsStateWithLifecycle()
+    // LUT files have no type Android knows, so the picker has to show every file.
+    val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), vm::importLuts)
+    val importLuts = { picker.launch(arrayOf("*/*")) }
+    val busy = scrubbing || comparing || libraryOpen
 
     // In landscape the controls sit on top of the picture, so get them out of the way.
-    LaunchedEffect(controls, state.playing, scrubbing, landscape) {
-        if (landscape && controls && state.playing && !scrubbing) {
+    LaunchedEffect(controls, state.playing, busy, landscape, luts.active) {
+        if (landscape && controls && state.playing && !busy) {
             delay(3000)
             controls = false
         }
@@ -123,7 +131,12 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
         contentAlignment = Alignment.Center,
     ) {
         if (state.error == null) {
-            VideoSurface(vm, Modifier.aspectRatio(state.aspect, matchHeightConstraintsFirst = landscape))
+            Box(Modifier.aspectRatio(state.aspect, matchHeightConstraintsFirst = landscape)) {
+                VideoSurface(vm, Modifier.fillMaxSize())
+                if (luts.active != null && !state.hdr && !state.loading) {
+                    CompareSlider(vm, showLabels = showControls, onDragging = { comparing = it })
+                }
+            }
             if (state.loading) CircularProgressIndicator(color = Amber, strokeWidth = 3.dp)
         } else {
             ErrorCard(state.error, onRetry = vm::retry, onClose = vm::close)
@@ -137,8 +150,10 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
         AnimatedVisibility(
             showControls && state.error == null, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut(),
         ) {
-            Transport(vm, state) { scrubbing = it }
+            Transport(vm, state, { LutBar(luts, state.hdr, vm::selectLut, importLuts) { libraryOpen = true } }) { scrubbing = it }
         }
+        if (libraryOpen) LutLibrarySheet(luts, vm::selectLut, vm::deleteLut, importLuts) { libraryOpen = false }
+        luts.problem?.let { LutProblemDialog(it, vm::dismissLutProblem) }
     }
 }
 
@@ -174,22 +189,24 @@ private fun TopBar(state: PlayerState, onClose: () -> Unit) {
 }
 
 @Composable
-private fun Transport(vm: PlayerViewModel, state: PlayerState, onScrubbing: (Boolean) -> Unit) {
+private fun Transport(vm: PlayerViewModel, state: PlayerState, lutBar: @Composable () -> Unit, onScrubbing: (Boolean) -> Unit) {
     val position by vm.position.collectAsStateWithLifecycle()
     Column(
         Modifier
             .fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
             .windowInsetsPadding(barInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 16.dp),
+            .padding(top = 24.dp, bottom = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        lutBar()
+        Spacer(Modifier.height(4.dp))
         ScrubBar(
-            position, state.durationMs,
+            position, state.durationMs, Modifier.padding(horizontal = 24.dp),
             onScrub = { onScrubbing(true); vm.scrubTo(it) },
             onDone = { vm.endScrub(); onScrubbing(false) },
         )
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
             val time = TextStyle(fontSize = 14.sp, fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium)
             Text(formatTime(position), Modifier.weight(1f), color = Color.White, style = time)
             FilledIconButton(
@@ -210,14 +227,14 @@ private fun Transport(vm: PlayerViewModel, state: PlayerState, onScrubbing: (Boo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ScrubBar(position: Long, duration: Long, onScrub: (Long) -> Unit, onDone: () -> Unit) {
+private fun ScrubBar(position: Long, duration: Long, modifier: Modifier, onScrub: (Long) -> Unit, onDone: () -> Unit) {
     val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
     Slider(
         value = fraction,
         onValueChange = { onScrub((it * duration).toLong()) },
         onValueChangeFinished = onDone,
         enabled = duration > 0,
-        modifier = Modifier.semantics {
+        modifier = modifier.semantics {
             contentDescription = "Scrub bar"
             stateDescription = "${formatTime(position)} of ${formatTime(duration)}"
         },
