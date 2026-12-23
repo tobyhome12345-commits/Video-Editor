@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -83,6 +86,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private var videoFormat: Format? = null
     private var formatSupported = true
     private var recoveries = 0
+    private var restarts = 0
 
     /** Decoders that accepted the current clip but then couldn't play it. */
     private val failedDecoders = CopyOnWriteArraySet<String>()
@@ -92,19 +96,25 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         all.filter { it.name !in failedDecoders }.ifEmpty { all }
     }
 
-    val player: ExoPlayer = ExoPlayer.Builder(app)
-        .setRenderersFactory(GradeRenderersFactory(app).setEnableDecoderFallback(true).setMediaCodecSelector(decoders))
+    /** Replaced by a fresh one if it breaks, so always read it from here. */
+    var player: ExoPlayer by mutableStateOf(newPlayer())
+        private set
+
+    private fun newPlayer(): ExoPlayer = ExoPlayer.Builder(getApplication<Application>())
+        .setRenderersFactory(GradeRenderersFactory(getApplication()).setEnableDecoderFallback(true).setMediaCodecSelector(decoders))
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true,
         )
         .setHandleAudioBecomingNoisy(true)
         .build()
+        .apply {
+            setVideoEffects(listOf(GradeEffect(grade)))
+            addListener(Events())
+        }
 
     init {
         grade.split = _split.value
-        player.setVideoEffects(listOf(GradeEffect(grade)))
-        player.addListener(Events())
         viewModelScope.launch {
             val entries = withContext(Dispatchers.IO) { library.list() }
             _luts.update { it.copy(library = entries) }
@@ -126,6 +136,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         saved[KEY_URI] = uri
         videoFormat = null
         recoveries = 0
+        restarts = 0
         failedDecoders.clear()
         _position.value = startMs
         _state.value = PlayerState(uri = uri, loading = true)
@@ -148,8 +159,28 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     fun retry() {
         failedDecoders.clear()
+        restarts = 0
         _state.update { it.copy(error = null, loading = true) }
+        restart()
+    }
+
+    /** Media3's video pipeline can't be used again after it breaks, so carry on from the same spot with a new player. */
+    private fun restart() {
+        val uri = _state.value.uri ?: return
+        val position = clipPosition()
+        val play = player.playWhenReady
+        trackPosition(false)
+        player.release()
+        player = newPlayer()
+        player.setMediaItem(MediaItem.fromUri(uri), position)
+        player.playWhenReady = play
         player.prepare()
+    }
+
+    /** The player's clock can run past the end while a slow phone catches up on its last frames. */
+    private fun clipPosition(): Long {
+        val duration = _state.value.durationMs
+        return if (duration > 0) player.currentPosition.coerceIn(0, duration) else player.currentPosition
     }
 
     fun togglePlay() {
@@ -278,6 +309,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
         override fun onPlayerError(error: PlaybackException) {
             if (switchDecoder(error) || recoverFromTimeout(error)) player.prepare()
+            else if (isGlitch(error) && restarts++ < 3) restart()
             else {
                 // Failing on a format the phone never claimed to support isn't an interruption, so say what it really is.
                 val code = if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED && !formatSupported)
@@ -287,6 +319,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
+            if (player !== this@PlayerViewModel.player) return
             _state.update {
                 it.copy(
                     durationMs = player.duration.takeIf { d -> d != C.TIME_UNSET } ?: it.durationMs,
@@ -294,7 +327,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                     ended = player.playbackState == Player.STATE_ENDED,
                 )
             }
-            if (player.playbackState != Player.STATE_IDLE) _position.value = player.currentPosition
+            if (player.playbackState != Player.STATE_IDLE) _position.value = clipPosition()
             trackPosition(player.isPlaying)
         }
     }
@@ -302,6 +335,11 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     /** Leaving the app mid-frame can take too long and stop the player. The clip is fine, so quietly start it again. */
     private fun recoverFromTimeout(error: PlaybackException): Boolean =
         error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT && recoveries++ < 3
+
+    /** Something broke inside the video pipeline, rather than with the clip. */
+    private fun isGlitch(error: PlaybackException): Boolean =
+        error.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED ||
+            error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
 
     /** Some decoders claim to support a clip, then fail on its first frames. If so, move on to the next one. */
     private fun switchDecoder(error: PlaybackException): Boolean {
@@ -344,7 +382,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         } else if (ticker == null) {
             ticker = viewModelScope.launch {
                 while (isActive) {
-                    _position.value = player.currentPosition
+                    _position.value = clipPosition()
                     delay(33)
                 }
             }

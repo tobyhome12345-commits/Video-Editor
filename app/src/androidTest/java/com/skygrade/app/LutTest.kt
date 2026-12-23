@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
 import com.skygrade.app.grade.CubeLut
+import androidx.media3.common.Player
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,8 +49,11 @@ class LutTest : DeviceTest() {
 
     private fun colour(pixel: Int) = floatArrayOf((pixel shr 16 and 255) / 255f, (pixel shr 8 and 255) / 255f, (pixel and 255) / 255f)
 
+    private fun lutError(before: Bitmap, after: Bitmap, lut: CubeLut) =
+        difference(before, after, 0.02f, 0.98f) { p -> colour(p).let { lut.lookUp(it[0], it[1], it[2]) } }
+
     private fun assertLutIsExactOnScreen(before: Bitmap, after: Bitmap, lut: CubeLut) {
-        val error = difference(before, after, 0.02f, 0.98f) { p -> colour(p).let { lut.lookUp(it[0], it[1], it[2]) } }
+        val error = lutError(before, after, lut)
         assertTrue("on-screen colours are off by $error of 255", error < 3.0)
     }
 
@@ -107,8 +111,11 @@ class LutTest : DeviceTest() {
         setSplit(0f)
         for (size in listOf(17, 33, 65)) {
             vm { v -> v.selectLut(v.luts.value.library.first { it.size == size }) }
-            Thread.sleep(2500)
-            assertLutIsExactOnScreen(original, picture(), testLut(size))
+            // Big LUTs take a moment to load on a slow emulator.
+            val lut = testLut(size)
+            val end = System.currentTimeMillis() + 15_000
+            while (lutError(original, picture(), lut) >= 3.0 && System.currentTimeMillis() < end) Thread.sleep(300)
+            assertLutIsExactOnScreen(original, picture(), lut)
         }
 
         find(By.text("LUT library")).click()
@@ -141,6 +148,16 @@ class LutTest : DeviceTest() {
         val original = picture()
         setSplit(0f)
         assertTrue(difference(original, picture(), 0.02f, 0.98f) > 15)
+
+        // If the video pipeline breaks, the app quietly starts again from the same spot with the same look.
+        vm { it.scrubTo(2_000); it.endScrub() }
+        val broken = vm { it.player }
+        vm { it.player.createMessage { _, _ -> throw IllegalStateException("Test glitch") }.send() }
+        waitUntil("restarts itself") { vm { it.player !== broken && it.player.playbackState == Player.STATE_READY && !it.state.value.loading } }
+        assertNull(vm { it.state.value.error })
+        assertEquals(2_000L, vm { it.player.currentPosition })
+        Thread.sleep(1200)
+        assertTrue("still graded", difference(original, picture(), 0.02f, 0.98f) > 15)
 
         vm { it.scrubTo(1_000); it.scrubTo(3_000); it.endScrub(); it.setSplit(0.5f) }
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }

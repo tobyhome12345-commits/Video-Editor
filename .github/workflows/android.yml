@@ -42,6 +42,13 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        # swangle reads back exact 10-bit colours but is very slow with 4K. swiftshader is the other way round.
+        include:
+          - { suite: colour, gpu: swangle_indirect }
+          - { suite: app, gpu: swiftshader_indirect }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -59,11 +66,11 @@ jobs:
           profile: pixel_7_pro
           cores: 4
           ram-size: 6144M
-          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash tools/device_test.sh apks results ${{ github.event_name == 'workflow_dispatch' && 'all' || 'core' }}
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none
+          script: bash tools/device_test.sh apks results ${{ matrix.suite }} ${{ github.event_name == 'workflow_dispatch' && 'all' || 'core' }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: device-test-results, path: results }
+        with: { name: "device-test-results-${{ matrix.suite }}", path: results }
 
   # Keeps the newest screenshots and test log in one prerelease, so they're easy to open.
   test-report:
@@ -75,7 +82,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
-        with: { name: device-test-results, path: results }
+        with: { pattern: device-test-results-*, path: results }
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
