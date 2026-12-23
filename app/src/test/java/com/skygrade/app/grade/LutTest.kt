@@ -68,6 +68,11 @@ class LutTest {
         assertThrows(LutException::class.java) { library.import("x.cube", "nope".byteInputStream()) }
         val zip = assertThrows(LutException::class.java) { library.import("luts.zip", "PK\u0003\u0004".byteInputStream()) }
         assertTrue(zip.message!!.contains("Extract"))
+        val endless = object : java.io.InputStream() {
+            override fun read() = 'a'.code
+            override fun read(b: ByteArray, off: Int, len: Int) = len
+        }
+        assertTrue(assertThrows(LutException::class.java) { library.import("video.mp4", endless) }.message!!.contains("too big"))
         assertTrue(library.list().isEmpty())
     }
 }

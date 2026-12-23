@@ -1,5 +1,6 @@
 package com.skygrade.app.grade
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
@@ -18,8 +19,7 @@ class LutLibrary(private val dir: File) {
 
     /** Checks the whole file before saving, so everything in the library is known to work. */
     fun import(fileName: String, input: InputStream): LutEntry {
-        val bytes = input.use { it.readNBytes(MAX_BYTES + 1) }
-        if (bytes.size > MAX_BYTES) throw LutException("It's too big to be a LUT.")
+        val bytes = input.use(::readLimited)
         if (bytes.size > 1 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte())
             throw LutException("It's a ZIP file. Open it in My Files, tap Extract, then add the .cube files from inside.")
         val lut = CubeLut.parse(bytes.inputStream())
@@ -42,6 +42,18 @@ class LutLibrary(private val dir: File) {
 
     fun delete(id: String) {
         file(id).delete()
+    }
+
+    private fun readLimited(input: InputStream): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) return out.toByteArray()
+            out.write(buffer, 0, n)
+            // Someone will tap a video by mistake. Stop early instead of reading gigabytes.
+            if (out.size() > MAX_BYTES) throw LutException("It's too big to be a LUT.")
+        }
     }
 
     private fun file(id: String) = File(dir, "$id.cube")
