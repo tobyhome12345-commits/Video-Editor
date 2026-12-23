@@ -5,6 +5,7 @@ import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
 import android.util.Log
 import androidx.media3.common.MimeTypes
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
@@ -110,10 +111,14 @@ class PlaybackTest : DeviceTest() {
     @Test fun leavingTheApp_pauses_andComesBack() {
         openAndWait(addToGallery("flight_4k_8bit.mp4"))
         vm { it.player.play() }
-        device.pressHome()
-        Thread.sleep(1500)
-        assertFalse(vm { it.player.playWhenReady })
-        context.startActivity(context.packageManager.getLaunchIntentForPackage(context.packageName)!!)
+        val leaveAndReturn = {
+            device.pressHome()
+            // The emulator's home screen can take several seconds to appear.
+            waitUntil("left the app") { scenario.state == Lifecycle.State.CREATED }
+            assertFalse(vm { it.player.playWhenReady })
+            context.startActivity(context.packageManager.getLaunchIntentForPackage(context.packageName)!!)
+        }
+        leaveAndReturn()
         val play = find(By.desc("Play"))
         waitUntilNotBlack()
         shot("9_back_in_app")
@@ -121,6 +126,14 @@ class PlaybackTest : DeviceTest() {
         find(By.desc("Pause"))
         val from = vm { it.player.currentPosition }
         waitUntil("playing again") { vm { it.player.currentPosition } > from }
+
+        // The same goes for a clip that has finished.
+        waitUntil("reaches the end") { vm { it.state.value.ended } }
+        leaveAndReturn()
+        find(By.desc("Replay"))
+        waitUntilNotBlack()
+        find(By.desc("Replay")).click()
+        waitUntil("replays from the start") { vm { it.player.isPlaying && it.player.currentPosition in 1..4_000 } }
         assertNull(vm { it.state.value.error })
     }
 

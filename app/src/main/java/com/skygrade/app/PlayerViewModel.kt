@@ -109,7 +109,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private var formatSupported = true
     private var recoveries = 0
     private var restarts = 0
-    private var stoppedAtTrimEnd = false
+    /** Finished, although the player itself could go on: at the end of the trim, or while showing the last frame again. */
+    private var stoppedAtEnd = false
 
     /** What the user last asked for. A player that breaks can forget a tap on Play it hadn't got to yet. */
     private var wantsToPlay = false
@@ -167,7 +168,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         videoFormat = null
         recoveries = 0
         restarts = 0
-        stoppedAtTrimEnd = false
+        stoppedAtEnd = false
         failedDecoders.clear()
         _position.value = startMs
         _state.value = PlayerState(uri = uri, loading = true)
@@ -223,9 +224,9 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         val now = player.currentPosition
         val start = trim?.start ?: 0
         val outside = trim != null && (now < start - 50 || now >= trim.end - 50)
-        val ended = player.playbackState == Player.STATE_ENDED || stoppedAtTrimEnd
+        val ended = player.playbackState == Player.STATE_ENDED || stoppedAtEnd
         if (ended || (outside && !player.playWhenReady)) {
-            stoppedAtTrimEnd = false
+            stoppedAtEnd = false
             player.seekTo(start)
             setPlaying(true)
         } else {
@@ -240,7 +241,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     /** Scrubbing mode holds playback and drops stale seeks, so 4K keeps up with a moving finger. */
     fun scrubTo(ms: Long) {
-        stoppedAtTrimEnd = false
+        stoppedAtEnd = false
         if (!player.isScrubbingModeEnabled) player.isScrubbingModeEnabled = true
         player.seekTo(ms.coerceIn(0, _state.value.durationMs))
         _position.value = player.currentPosition
@@ -453,7 +454,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 it.copy(
                     durationMs = player.duration.takeIf { d -> d != C.TIME_UNSET } ?: it.durationMs,
                     playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED,
-                    ended = player.playbackState == Player.STATE_ENDED || stoppedAtTrimEnd,
+                    ended = player.playbackState == Player.STATE_ENDED || stoppedAtEnd,
                 )
             }
             if (player.playbackState != Player.STATE_IDLE) _position.value = clipPosition()
@@ -467,9 +468,24 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     /** A new surface starts out black. While playing the next frame fills it, but a paused clip has to draw its frame again. */
     private fun showPicture() {
-        if (!pictureMissing || player.playbackState != Player.STATE_READY) return
+        val ended = player.playbackState == Player.STATE_ENDED
+        if (!pictureMissing || !(ended || player.playbackState == Player.STATE_READY)) return
         pictureMissing = false
-        if (!player.playWhenReady) player.seekTo(player.currentPosition)
+        if (player.playWhenReady && !ended) return
+        val current = player
+        // Posted, because Media3 tells listeners about a surface before it tells its own video renderer.
+        viewModelScope.launch(Dispatchers.Main) {
+            if (released || player !== current || (player.playWhenReady && !ended)) return@launch
+            // Media3 ignores a seek to the millisecond it's already on, so move by one. Stay on a real frame at the end.
+            val now = player.currentPosition
+            val last = (player.duration - 100).coerceAtLeast(1)
+            if (ended) {
+                // Still counts as finished, so the button stays on Replay.
+                stoppedAtEnd = true
+                setPlaying(false)
+            }
+            player.seekTo(if (now < last) now + 1 else if (now > last) last else last - 1)
+        }
     }
 
     /** Something broke inside the video pipeline, rather than with the clip. */
@@ -523,7 +539,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                     val end = _trim.value?.end
                     if (end != null && player.currentPosition >= end && !player.isScrubbingModeEnabled) {
                         // The preview stops where the exported video will.
-                        stoppedAtTrimEnd = true
+                        stoppedAtEnd = true
                         setPlaying(false)
                     }
                     delay(33)

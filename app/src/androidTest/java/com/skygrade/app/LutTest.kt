@@ -141,7 +141,8 @@ class LutTest : DeviceTest() {
         vm { it.player.createMessage { _, _ -> throw IllegalStateException("Test glitch") }.send() }
         waitUntil("restarts itself") { vm { it.player !== broken && it.player.playbackState == Player.STATE_READY && !it.state.value.loading } }
         assertNull(vm { it.state.value.error })
-        assertEquals(2_000L, vm { it.player.currentPosition })
+        // Showing the picture again nudges the clock by a millisecond.
+        assertTrue(vm { it.player.currentPosition } in 2_000L..2_001L)
         waitForPicture("same picture after the restart") { difference(whole, it, 0.02f, 0.98f) < 1.5 }
 
         // A tap on Play isn't forgotten, even if the player breaks at that very moment.
