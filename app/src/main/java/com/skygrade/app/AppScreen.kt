@@ -190,6 +190,10 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
     val showControls = controls || state.error != null
     SystemBars(visible = showControls)
     KeepScreenOn(state.playing && state.error == null)
+    // An export needs the GPU more than the screen does.
+    val exporting = export is ExportState.Running
+    val activity = LocalActivity.current as? MainActivity
+    LaunchedEffect(activity, exporting) { activity?.useFastestScreen(!exporting) }
 
     Box(
         Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = backdrop.value) }.clickable(
