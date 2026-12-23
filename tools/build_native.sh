@@ -6,7 +6,11 @@ cd "$(dirname "$0")/../native"
 sdk=${ANDROID_HOME:?Set ANDROID_HOME}
 ndk=$sdk/ndk/28.2.13676358
 bin=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
-[ -d "$ndk" ] || yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" >/dev/null
+if [ ! -d "$ndk" ]; then
+  # "yes" always ends with a broken pipe, so check for the NDK itself instead.
+  (yes 2>/dev/null || true) | "$sdk/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" >/dev/null
+  [ -d "$bin" ] || { echo "The NDK didn't install"; exit 1; }
+fi
 # Gyroflow's build looks for its lens list inside its own source folder, and always takes the newest one.
 cargo fetch --locked
 source=$(cargo metadata --locked --format-version 1 | python3 -c 'import json,sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"]=="gyroflow-core"))')
