@@ -67,6 +67,7 @@ jobs:
           - { suite: play, gpu: swiftshader_indirect }
           - { suite: export, gpu: swiftshader_indirect }
           - { suite: gyro, gpu: swiftshader_indirect }
+          - { suite: motion, gpu: swiftshader_indirect }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

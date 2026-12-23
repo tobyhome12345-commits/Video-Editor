@@ -1,6 +1,8 @@
 package com.skygrade.app
 
-import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -17,7 +19,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -30,8 +31,6 @@ import androidx.compose.ui.unit.sp
 import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.Tool
 import com.skygrade.app.grade.Trim
-import kotlin.math.abs
-import kotlin.math.min
 
 /** Pick a tool, then use its slider. One slider at a time leaves the picture in view. */
 @Composable
@@ -44,17 +43,25 @@ fun AdjustBar(
     var picked by rememberSaveable { mutableStateOf<Tool?>(Tool.Exposure) }
     val tool = picked.takeUnless { hdr }
     val tools = @Composable { modifier: Modifier ->
-        Row(modifier, Arrangement.spacedBy(4.dp)) {
+        // One highlight that glides to the picked tool.
+        val count = if (hdr) 1 else Tool.entries.size + 1
+        val spot = animateFloatAsState(if (tool == null) count - 1f else tool.ordinal.toFloat(), Motion.soft(), label = "tool")
+        Row(modifier.drawBehind {
+            val gap = 4.dp.toPx()
+            val each = (size.width - gap * (count - 1)) / count
+            drawRoundRect(Color.White.copy(alpha = 0.16f), Offset(spot.value * (each + gap), 0f), Size(each, size.height), CornerRadius(14.dp.toPx()))
+        }, Arrangement.spacedBy(4.dp)) {
             if (!hdr) for (t in Tool.entries)
                 ToolButton(t.label, t.text(adjust[t]), adjust[t] != t.default, t == tool, Modifier.weight(1f)) { picked = t }
             ToolButton("Trim", formatTimeExact(trim?.length ?: duration), trim != null, tool == null, Modifier.weight(1f)) { picked = null }
         }
     }
     val slider = @Composable { modifier: Modifier ->
-        Box(modifier.height(48.dp), Alignment.Center) {
-            if (tool == null) TrimSlider(trim, duration, onTrim, onTrimDone, onTrimReset, onAdjusting)
-            else if (tool == Tool.Strength && !hasLut) Text("Pick a LUT first, then set how strong it is", color = Mist, fontSize = 14.sp)
-            else key(tool) { ToolSlider(tool, adjust[tool], { onChange(tool, it) }, onAdjusting) }
+        AnimatedContent(tool, modifier.height(48.dp), { Motion.swap() }, Alignment.Center, "tool slider") { shown ->
+            if (shown == null) TrimSlider(trim, duration, onTrim, onTrimDone, onTrimReset, onAdjusting)
+            else if (shown == Tool.Strength && !hasLut) Box(Modifier.fillMaxSize(), Alignment.Center) {
+                Text("Pick a LUT first, then set how strong it is", color = Mist, fontSize = 14.sp)
+            } else ToolSlider(shown, adjust[shown], { onChange(shown, it) }, onAdjusting)
         }
     }
     if (landscape) Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -71,7 +78,6 @@ fun AdjustBar(
 private fun ToolButton(label: String, value: String, changed: Boolean, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Column(
         modifier.height(50.dp).clip(RoundedCornerShape(14.dp))
-            .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
             .selectable(selected, role = Role.Tab, onClick = onClick),
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
@@ -82,50 +88,25 @@ private fun ToolButton(label: String, value: String, changed: Boolean, selected:
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ToolSlider(tool: Tool, value: Float, onChange: (Float) -> Unit, onAdjusting: (Boolean) -> Unit) {
-    val view = LocalView.current
-    fun part(v: Float) = (v - tool.min) / (tool.max - tool.min)
-    // Leaving mid-drag, for example by turning the phone, never calls onValueChangeFinished.
-    DisposableEffect(Unit) { onDispose { onAdjusting(false) } }
+    val reset = rememberSmoothReset(value, onChange)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Slider(
-            value = value,
-            onValueChange = {
-                onAdjusting(true)
-                val new = tool.snap(it)
-                if (new != value) {
-                    // A little tick you can feel when it lands on "no change".
-                    if (new == tool.default) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    onChange(new)
-                }
-            },
-            onValueChangeFinished = { onAdjusting(false) },
-            valueRange = tool.min..tool.max,
-            modifier = Modifier.weight(1f).semantics {
-                contentDescription = "${tool.label} slider"
-                stateDescription = tool.text(value)
-            },
-            thumb = { Box(Modifier.size(22.dp).background(Color.White, CircleShape)) },
-            track = {
-                Box(Modifier.fillMaxWidth().height(14.dp).drawBehind {
-                    val line = 4.dp.toPx()
-                    val round = CornerRadius(line / 2)
-                    val top = (size.height - line) / 2
-                    drawRoundRect(Color.White.copy(alpha = 0.22f), Offset(0f, top), Size(size.width, line), round)
-                    // Strength fills from the left. The others fill from the middle, where nothing changes.
-                    val from = if (tool == Tool.Strength) 0f else part(tool.default) * size.width
-                    val to = part(value) * size.width
-                    drawRoundRect(Amber, Offset(min(from, to), top), Size(abs(to - from), line), round)
-                    if (tool != Tool.Strength) drawRoundRect(Color.White.copy(alpha = 0.7f), Offset(from - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
-                })
-            },
+        // Strength fills from the left. The others fill from the middle, where nothing changes.
+        ValueSlider(
+            tool.label, value, tool.min..tool.max, tool.default, tool.text(value), tool::snap, reset, Modifier.weight(1f),
+            fillFrom = if (tool == Tool.Strength) 0f else tool.default, marked = tool != Tool.Strength, onChange, onAdjusting,
         )
         // Always takes up its space, so the slider doesn't jump under your finger.
-        val changed = value != tool.default
-        IconButton({ onChange(tool.default) }, Modifier.size(44.dp), enabled = changed) {
-            if (changed) Icon(painterResource(R.drawable.ic_replay), "Reset ${tool.label.lowercase()}", Modifier.size(20.dp), tint = Mist)
+        ResetButton(value != tool.default, "Reset ${tool.label.lowercase()}") { reset.run(tool.default) }
+    }
+}
+
+@Composable
+private fun ResetButton(shown: Boolean, label: String, onClick: () -> Unit) = Box(Modifier.size(44.dp)) {
+    AnimatedVisibility(shown, enter = Motion.popIn, exit = Motion.popOut) {
+        IconButton(onClick, Modifier.size(44.dp), enabled = shown) {
+            Icon(painterResource(R.drawable.ic_replay), label, Modifier.size(20.dp), tint = Mist)
         }
     }
 }
@@ -169,8 +150,6 @@ private fun TrimSlider(
                 })
             },
         )
-        IconButton(onReset, Modifier.size(44.dp), enabled = trim != null) {
-            if (trim != null) Icon(painterResource(R.drawable.ic_replay), "Reset trim", Modifier.size(20.dp), tint = Mist)
-        }
+        ResetButton(trim != null, "Reset trim", onReset)
     }
 }

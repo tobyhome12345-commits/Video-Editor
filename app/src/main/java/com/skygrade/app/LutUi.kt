@@ -1,10 +1,14 @@
 package com.skygrade.app
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -19,15 +23,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -42,11 +51,16 @@ import com.skygrade.app.grade.LutEntry
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** The line between before (left) and after (right). The GPU does the split; this draws the line on the same spot. */
+/**
+ * The line between before (left) and after (right). The GPU does the split; this draws the line on the same spot.
+ * The position is only read while placing and drawing, so moving it never builds the screen again.
+ */
 @Composable
 fun CompareSlider(vm: PlayerViewModel, showLabels: Boolean, onDragging: (Boolean) -> Unit) {
-    val split by vm.split.collectAsStateWithLifecycle()
+    val split = vm.split.collectAsStateWithLifecycle()
     val dragging by rememberUpdatedState(onDragging)
+    var held by remember { mutableStateOf(false) }
+    val grown = animateFloatAsState(if (held) 1.22f else 1f, Motion.bouncy(), label = "handle")
     BoxWithConstraints(
         Modifier.fillMaxSize().pointerInput(vm) {
             awaitEachGesture {
@@ -56,47 +70,54 @@ fun CompareSlider(vm: PlayerViewModel, showLabels: Boolean, onDragging: (Boolean
                 val handle = line.coerceIn(HandleReach.toPx() / 2, size.width - HandleReach.toPx() / 2)
                 if (abs(down.position.x - handle) > HandleReach.toPx()) return@awaitEachGesture
                 down.consume()
+                // Takes over if the line was still moving by itself.
+                vm.setSplit(vm.split.value)
                 val grab = line - down.position.x
+                held = true
                 dragging(true)
-                horizontalDrag(down.id) {
-                    vm.setSplit((it.position.x + grab) / size.width)
-                    it.consume()
+                try {
+                    horizontalDrag(down.id) {
+                        vm.setSplit((it.position.x + grab) / size.width)
+                        it.consume()
+                    }
+                } finally {
+                    held = false
+                    dragging(false)
                 }
-                dragging(false)
             }
         },
     ) {
         val width = constraints.maxWidth
         val handle = with(LocalDensity.current) { HandleSize.roundToPx() }
-        val x = (split * width).roundToInt()
+        fun x() = (split.value * width).roundToInt()
         Box(
-            Modifier.offset { IntOffset((x - 1.dp.roundToPx()).coerceIn(0, width - 2.dp.roundToPx()), 0) }
+            Modifier.offset { IntOffset((x() - 1.dp.roundToPx()).coerceIn(0, width - 2.dp.roundToPx()), 0) }
                 .width(2.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.9f)),
         )
         Box(
             Modifier.align(BiasAlignment(-1f, HandleBias))
-                .offset { IntOffset((x - handle / 2).coerceIn(0, width - handle), 0) }
+                .offset { IntOffset((x() - handle / 2).coerceIn(0, width - handle), 0) }
                 .size(HandleSize)
                 .systemGestureExclusion()
                 .semantics {
                     contentDescription = "Before and after slider"
-                    stateDescription = "${(split * 100).roundToInt()}% before"
-                    progressBarRangeInfo = ProgressBarRangeInfo(split, 0f..1f)
+                    stateDescription = "${(split.value * 100).roundToInt()}% before"
+                    progressBarRangeInfo = ProgressBarRangeInfo(split.value, 0f..1f)
                     setProgress { vm.setSplit(it); true }
                 }
+                .graphicsLayer { scaleX = grown.value; scaleY = grown.value }
                 .shadow(6.dp, CircleShape)
                 .background(Color.White, CircleShape),
             contentAlignment = Alignment.Center,
         ) { Icon(painterResource(R.drawable.ic_compare), null, Modifier.size(26.dp), tint = Ink) }
 
-        if (showLabels) {
-            // A label needs room on its own side of the line.
-            val room = with(LocalDensity.current) { 84.dp.roundToPx() }
-            Row(Modifier.align(BiasAlignment(0f, HandleBias)).fillMaxWidth().padding(12.dp), Arrangement.SpaceBetween) {
-                if (x > room) SideLabel("Before") else Spacer(Modifier)
-                if (width - x > room) SideLabel("After")
-            }
-        }
+        // A label needs room on its own side of the line.
+        val room = with(LocalDensity.current) { 84.dp.roundToPx() }
+        val before by remember(width) { derivedStateOf { x() > room } }
+        val after by remember(width) { derivedStateOf { width - x() > room } }
+        val label = Modifier.padding(12.dp)
+        AnimatedVisibility(showLabels && before, label.align(BiasAlignment(-1f, HandleBias)), Motion.popIn, Motion.popOut) { SideLabel("Before") }
+        AnimatedVisibility(showLabels && after, label.align(BiasAlignment(1f, HandleBias)), Motion.popIn, Motion.popOut) { SideLabel("After") }
     }
 }
 
@@ -146,45 +167,80 @@ fun LutBar(luts: LutState, hdr: Boolean, onSelect: (LutEntry?) -> Unit, onImport
     }
 }
 
+/** [leading] draws its own icon, and shows by itself when the chip is [busy]. */
 @Composable
-fun Chip(text: String, icon: Int? = null, selected: Boolean = false, busy: Boolean = false, onClick: () -> Unit) {
-    val content = if (selected) Ink else Color.White
+fun Chip(
+    text: String, icon: Int? = null, selected: Boolean = false, busy: Boolean = false,
+    leading: (@Composable (tint: Color) -> Unit)? = null, onClick: () -> Unit,
+) {
+    val content by animateColorAsState(if (selected) Ink else Color.White, Motion.quick(), label = "text")
+    // The highlight springs out from the middle, and gives the whole chip a little bounce when it lands.
+    val picked = animateFloatAsState(if (selected) 1f else 0f, Motion.bouncy(), label = "picked")
+    val touch = remember { MutableInteractionSource() }
     Row(
-        Modifier.height(44.dp).clip(CircleShape)
-            .background(if (selected) Amber else Color(0xFF2A2D32).copy(alpha = 0.85f))
-            .clickable(enabled = !busy, role = Role.Button, onClick = onClick)
+        Modifier.height(44.dp).pressable(touch).graphicsLayer {
+            val bounce = 1f + 0.5f * (picked.value - 1f).coerceAtLeast(0f)
+            scaleX = bounce; scaleY = bounce
+        }.clip(CircleShape).drawBehind {
+            drawRect(Color(0xFF2A2D32).copy(alpha = 0.85f))
+            val part = picked.value.coerceIn(0f, 1f)
+            if (part > 0f) {
+                val filled = Size(size.width * (0.6f + 0.4f * part), size.height * (0.6f + 0.4f * part))
+                drawRoundRect(Amber, Offset((size.width - filled.width) / 2, (size.height - filled.height) / 2), filled,
+                    CornerRadius(filled.height / 2), alpha = part)
+            }
+        }
+            .clickable(touch, ripple(), enabled = !busy, role = Role.Button, onClick = onClick)
             .semantics { this.selected = selected }
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = if (selected) Ink else Amber, strokeWidth = 2.dp)
+        if (leading != null) leading(content)
+        else if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Amber, strokeWidth = 2.dp)
         else if (icon != null) Icon(painterResource(icon), null, Modifier.size(20.dp), tint = content)
-        if (busy || icon != null) Spacer(Modifier.width(8.dp))
+        if (busy || icon != null || leading != null) Spacer(Modifier.width(8.dp))
         Text(text, Modifier.widthIn(max = 180.dp), color = content, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
+/** A sheet that also slides away when the app closes it, instead of just vanishing. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun Sheet(open: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    var shown by remember { mutableStateOf(open) }
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    LaunchedEffect(open) {
+        if (open) shown = true
+        else if (shown) {
+            state.hide()
+            shown = false
+        }
+    }
+    if (shown || open) ModalBottomSheet(onClose, containerColor = Panel, sheetState = state, content = content)
+}
+
+@Composable
 fun LutLibrarySheet(
-    luts: LutState, onSelect: (LutEntry?) -> Unit, onDelete: (LutEntry) -> Unit, onImport: () -> Unit, onClose: () -> Unit,
+    open: Boolean, luts: LutState, onSelect: (LutEntry?) -> Unit, onDelete: (LutEntry) -> Unit, onImport: () -> Unit, onClose: () -> Unit,
 ) {
     var deleting by remember { mutableStateOf<LutEntry?>(null) }
-    ModalBottomSheet(onClose, containerColor = Panel, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    Sheet(open, onClose) {
         Text("LUT library", Modifier.padding(horizontal = 24.dp), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(12.dp))
         LazyColumn(Modifier.weight(1f, fill = false)) {
             items(luts.library, { it.id }) { lut ->
                 val active = lut.id == luts.active?.id
                 Row(
-                    Modifier.fillMaxWidth().clickable { onSelect(lut) }.padding(start = 24.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                    Modifier.animateItem(Motion.quick(), Motion.soft(), Motion.quick()).fillMaxWidth().clickable { onSelect(lut) }.padding(start = 24.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(lut.name, color = if (active) Amber else Color.White, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text("${lut.size} point", color = Mist, fontSize = 13.sp)
                     }
-                    if (active) Icon(painterResource(R.drawable.ic_check), "In use", Modifier.padding(horizontal = 8.dp).size(22.dp), tint = Amber)
+                    AnimatedVisibility(active, enter = Motion.popIn, exit = Motion.popOut) {
+                        Icon(painterResource(R.drawable.ic_check), "In use", Modifier.padding(horizontal = 8.dp).size(22.dp), tint = Amber)
+                    }
                     IconButton({ deleting = lut }) {
                         Icon(painterResource(R.drawable.ic_delete), "Delete ${lut.name}", Modifier.size(22.dp), tint = Mist)
                     }

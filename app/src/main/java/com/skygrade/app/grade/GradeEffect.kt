@@ -16,9 +16,17 @@ import kotlin.math.pow
 /** Steadies frames with the path that [stabiliser] worked out. [shader] is for the clip's lens. */
 class Steady(val stabiliser: Stabiliser, val shader: String)
 
+/** The LUT in use, and the one it's taking over from while [amount] goes from 0 to 1. */
+class LutFade(val to: CubeLut?, val from: CubeLut? = null, val amount: Float = 1f)
+
 /** Everything that decides how a frame looks. The UI replaces values and the GPU thread reads them for each frame. */
 class GradeSettings {
-    @Volatile var lut: CubeLut? = null
+    /** Only the preview fades. Export gets settings of its own, so it always starts with the finished look. */
+    @Volatile var fade: LutFade = LutFade(null)
+
+    var lut: CubeLut?
+        get() = fade.to
+        set(value) { fade = LutFade(value) }
 
     @Volatile var adjustments: Adjustments = Adjustments()
 
@@ -39,6 +47,9 @@ class GradeSettings {
 
     /** Fail instead of showing a shaky frame. For exports, where nobody is watching. */
     var strict: Boolean = false
+
+    /** Counts drawn frames, so an animation on a paused clip never asks for more than the phone can draw. */
+    @Volatile var drawn: Int = 0
 }
 
 /**
@@ -65,8 +76,10 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
 
     /** One for plain frames, and one for each lens that needed steadying. */
     private val programs = HashMap<String?, Program>()
-    private var lutTexture = 0
-    private var uploaded: CubeLut? = null
+
+    /** A LUT on the GPU. There are two, so one look can fade into the next. */
+    private class LutTexture(var id: Int = 0, var lut: CubeLut? = null)
+    private val lutTextures = listOf(LutTexture(), LutTexture())
     private var rowTexture = 0
     private var rowSpace = 0
     private var rowData: ByteBuffer = ByteBuffer.allocateDirect(0)
@@ -81,9 +94,11 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         val bypass = hdr || settings.bypass
-        val lut = settings.lut.takeUnless { bypass }
+        val fade = if (bypass) LutFade(null) else settings.fade
+        val from = fade.from.takeIf { fade.amount < 1f }
         val adjust = if (bypass) Adjustments() else settings.adjustments
-        if (lut != null && lut !== uploaded) upload(lut)
+        val to = onGpu(fade.to, from)
+        val old = onGpu(from, fade.to)
 
         val steady = settings.steady
         val rows = if (steady == null) 0 else rows(steady, presentationTimeUs + settings.startUs)
@@ -91,21 +106,38 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         val program = program(if (rows > 0) steady?.shader else null)
         GLES30.glUseProgram(program.id)
         if (rows > 0) steady(program, rows)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lutTexture)
+        lut(program, "uLut", GLES30.GL_TEXTURE1, fade.to, to)
+        lut(program, "uOldLut", GLES30.GL_TEXTURE3, from, old)
+        GLES30.glUniform1f(program.at("uFade"), fade.amount)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, inputTexId)
         GLES30.glUniform1i(program.at("uFrame"), 0)
-        GLES30.glUniform1i(program.at("uLut"), 1)
-        GLES30.glUniform1f(program.at("uLutSize"), lut?.size?.toFloat() ?: 0f)
-        if (lut != null) {
-            GLES30.glUniform3fv(program.at("uDomainMin"), 1, lut.domainMin, 0)
-            GLES30.glUniform3fv(program.at("uDomainMax"), 1, lut.domainMax, 0)
-        }
         GLES30.glUniform1f(program.at("uSplit"), settings.split)
         GLES30.glUniform4f(program.at("uAdjust"), adjust.strength, 2f.pow(adjust.exposure), adjust.contrast, adjust.saturation)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         check("draw")
+        settings.drawn++
+    }
+
+    /** Points the shader at a LUT. */
+    private fun lut(program: Program, name: String, unit: Int, lut: CubeLut?, texture: Int) {
+        GLES30.glActiveTexture(unit)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, texture)
+        GLES30.glUniform1i(program.at(name), unit - GLES30.GL_TEXTURE0)
+        GLES30.glUniform1f(program.at("${name}Size"), lut?.size?.toFloat() ?: 0f)
+        if (lut != null) {
+            GLES30.glUniform3fv(program.at("${name}Min"), 1, lut.domainMin, 0)
+            GLES30.glUniform3fv(program.at("${name}Max"), 1, lut.domainMax, 0)
+        }
+    }
+
+    /** The texture with this LUT, after uploading it if needed. Leaves the one with [keep] alone. */
+    private fun onGpu(lut: CubeLut?, keep: CubeLut?): Int {
+        if (lut == null) return 0
+        lutTextures.find { it.lut === lut }?.let { return it.id }
+        val texture = lutTextures.first { it.lut == null || it.lut !== keep }
+        upload(lut, texture)
+        return texture.id
     }
 
     /** Asks the stabiliser where the camera pointed during this frame. Returns the number of rows in [rowData]. */
@@ -150,11 +182,11 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
     }
 
     @SuppressLint("HalfFloat") // The buffer really does hold half floats.
-    private fun upload(lut: CubeLut) {
-        if (lutTexture == 0) {
+    private fun upload(lut: CubeLut, texture: LutTexture) {
+        if (texture.id == 0) {
             val ids = IntArray(1)
             GLES30.glGenTextures(1, ids, 0)
-            lutTexture = ids[0]
+            texture.id = ids[0]
         }
         // Half floats keep LUT values exact enough for 10-bit video. Converting here instead of letting
         // the driver do it from full floats matters: some drivers get that wrong and draw black.
@@ -168,7 +200,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         data.rewind()
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lutTexture)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, texture.id)
         for (axis in listOf(GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_TEXTURE_WRAP_R))
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, axis, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
@@ -176,13 +208,13 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         GLES30.glTexImage3D(GLES30.GL_TEXTURE_3D, 0, GLES30.GL_RGBA16F, lut.size, lut.size, lut.size, 0,
             GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, data)
         check("LUT upload")
-        uploaded = lut
+        texture.lut = lut
     }
 
     override fun release() {
         super.release()
         programs.values.forEach { GLES30.glDeleteProgram(it.id) }
-        for (texture in listOf(lutTexture, rowTexture)) if (texture != 0) GLES30.glDeleteTextures(1, intArrayOf(texture), 0)
+        for (texture in lutTextures.map { it.id } + rowTexture) if (texture != 0) GLES30.glDeleteTextures(1, intArrayOf(texture), 0)
     }
 
     private fun check(step: String) {
@@ -234,8 +266,13 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             uniform highp sampler2D uFrame;
             uniform sampler3D uLut;
             uniform float uLutSize; // 0 when there's no LUT
-            uniform vec3 uDomainMin;
-            uniform vec3 uDomainMax;
+            uniform vec3 uLutMin;
+            uniform vec3 uLutMax;
+            uniform sampler3D uOldLut; // the look it fades from
+            uniform float uOldLutSize;
+            uniform vec3 uOldLutMin;
+            uniform vec3 uOldLutMax;
+            uniform float uFade; // 1 when only the new look shows
             uniform float uSplit;
             uniform vec4 uAdjust; // LUT strength, exposure gain, contrast, saturation
             in vec2 vPosition;
@@ -262,16 +299,21 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                     1.0 - (1.0 - mid) * pow((1.0 - c) / (1.0 - mid), vec3(power)), step(mid, c));
             }
 
+            vec3 look(sampler3D lut, float size, vec3 low, vec3 high, vec3 color) {
+                if (size == 0.0) return color;
+                vec3 p = clamp((color - low) / (high - low), 0.0, 1.0);
+                // The first and last LUT points sit in the middle of their texels, not at the edge.
+                return mix(color, texture(lut, (p * (size - 1.0) + 0.5) / size).rgb, uAdjust.x);
+            }
+
             void main() {
                 vec4 frame = frameAt(vPosition);
                 vec3 color = frame.rgb;
                 if (vPosition.x >= uSplit) {
                     if (uAdjust.y != 1.0) color = expose(color, uAdjust.y);
-                    if (uLutSize > 0.0) {
-                        vec3 p = clamp((color - uDomainMin) / (uDomainMax - uDomainMin), 0.0, 1.0);
-                        // The first and last LUT points sit in the middle of their texels, not at the edge.
-                        color = mix(color, texture(uLut, (p * (uLutSize - 1.0) + 0.5) / uLutSize).rgb, uAdjust.x);
-                    }
+                    vec3 graded = look(uLut, uLutSize, uLutMin, uLutMax, color);
+                    if (uFade < 1.0) graded = mix(look(uOldLut, uOldLutSize, uOldLutMin, uOldLutMax, color), graded, uFade);
+                    color = graded;
                     color = clamp(color, 0.0, 1.0);
                     if (uAdjust.z != 0.0) color = contrast(color, uAdjust.z);
                     if (uAdjust.w != 0.0) {

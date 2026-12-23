@@ -38,6 +38,8 @@ abstract class DeviceTest {
         device.setOrientationNatural()
         File(context.filesDir, "luts").deleteRecursively()
         context.getSharedPreferences("stabilise", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        // The one-time sweep of the before/after line has its own test.
+        context.getSharedPreferences("seen", android.content.Context.MODE_PRIVATE).edit().putBoolean("sweep", true).commit()
         scenario = ActivityScenario.launch(MainActivity::class.java)
         find(By.text("Choose from gallery"))
     }

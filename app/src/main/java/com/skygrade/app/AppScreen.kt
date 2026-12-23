@@ -1,6 +1,7 @@
 package com.skygrade.app
 
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -10,9 +11,15 @@ import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,10 +37,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
@@ -55,6 +68,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skygrade.app.grade.Trim
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 @Composable
 fun AppScreen(vm: PlayerViewModel) {
@@ -65,21 +79,33 @@ fun AppScreen(vm: PlayerViewModel) {
     val pickFiles = { files.launch(arrayOf("video/*")) }
 
     var credits by rememberSaveable { mutableStateOf(false) }
+    // Where the clip grows out of: the button that was tapped for it.
+    var origin by remember { mutableStateOf(Rect.Zero) }
+    // A clip that was already open, for example before turning the phone, is just there.
+    val openedBefore = remember { state.uri }
 
     Box(Modifier.fillMaxSize().background(Ink)) {
-        if (state.uri == null && credits) {
-            BackHandler { credits = false }
-            CreditsScreen { credits = false }
-        } else if (state.uri == null) HomeScreen(pickGallery, pickFiles) { credits = true }
-        else {
+        AnimatedVisibility(state.uri == null, enter = slideInVertically(Motion.soft()) { it / 20 } + fadeIn(Motion.medium()), exit = fadeOut(Motion.medium())) {
+            BackHandler(credits && state.uri == null) { credits = false }
+            AnimatedContent(credits, transitionSpec = { Motion.turnPage(forward = targetState) }, label = "page") { showCredits ->
+                if (showCredits) CreditsScreen { credits = false }
+                else HomeScreen(pickGallery, pickFiles, { origin = it }) { credits = true }
+            }
+        }
+        // Drawn over the home screen, so it gets every tap from the first moment.
+        if (state.uri != null) {
             BackHandler(onBack = vm::close)
-            PlayerScreen(vm, state)
+            PlayerScreen(vm, state, origin, arriving = state.uri != openedBefore)
         }
     }
 }
 
 @Composable
-private fun HomeScreen(onGallery: () -> Unit, onFiles: () -> Unit, onCredits: () -> Unit) {
+private fun HomeScreen(onGallery: () -> Unit, onFiles: () -> Unit, onOrigin: (Rect) -> Unit, onCredits: () -> Unit) {
+    var galleryAt by remember { mutableStateOf(Rect.Zero) }
+    var filesAt by remember { mutableStateOf(Rect.Zero) }
+    val galleryTouch = remember { MutableInteractionSource() }
+    val filesTouch = remember { MutableInteractionSource() }
     Column(
         Modifier
             .fillMaxSize()
@@ -96,10 +122,14 @@ private fun HomeScreen(onGallery: () -> Unit, onFiles: () -> Unit, onCredits: ()
         Text("Bring your D-Log footage to life", fontSize = 16.sp, color = Mist, textAlign = TextAlign.Center)
         Spacer(Modifier.height(44.dp))
         val wide = Modifier.widthIn(max = 420.dp).fillMaxWidth().height(58.dp)
-        Button(onGallery, wide, shape = RoundedCornerShape(18.dp)) { ButtonLabel(R.drawable.ic_gallery, "Choose from gallery") }
+        Button(
+            { onOrigin(galleryAt); onGallery() }, wide.onGloballyPositioned { galleryAt = it.boundsInRoot() }.pressable(galleryTouch, 0.97f),
+            shape = RoundedCornerShape(18.dp), interactionSource = galleryTouch,
+        ) { ButtonLabel(R.drawable.ic_gallery, "Choose from gallery") }
         Spacer(Modifier.height(12.dp))
         FilledTonalButton(
-            onFiles, wide, shape = RoundedCornerShape(18.dp),
+            { onOrigin(filesAt); onFiles() }, wide.onGloballyPositioned { filesAt = it.boundsInRoot() }.pressable(filesTouch, 0.97f),
+            shape = RoundedCornerShape(18.dp), interactionSource = filesTouch,
             colors = ButtonDefaults.filledTonalButtonColors(Color.White.copy(alpha = 0.1f), Color.White),
         ) { ButtonLabel(R.drawable.ic_folder, "Browse files") }
         Spacer(Modifier.height(20.dp))
@@ -121,7 +151,11 @@ private fun ButtonLabel(@DrawableRes icon: Int, text: String) {
 }
 
 @Composable
-private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
+private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, arriving: Boolean) {
+    // The home screen fades to black behind the clip.
+    val backdrop = remember { Animatable(if (arriving) 0f else 1f) }
+    LaunchedEffect(Unit) { backdrop.animateTo(1f, Motion.quick()) }
+    val poster by vm.poster.collectAsStateWithLifecycle()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var controls by remember(state.uri) { mutableStateOf(true) }
     var scrubbing by remember { mutableStateOf(false) }
@@ -158,7 +192,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
     KeepScreenOn(state.playing && state.error == null)
 
     Box(
-        Modifier.fillMaxSize().background(Color.Black).clickable(
+        Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = backdrop.value) }.clickable(
             remember { MutableInteractionSource() }, indication = null, onClickLabel = "Show or hide controls",
         ) { controls = !controls },
         contentAlignment = Alignment.Center,
@@ -171,24 +205,28 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
                 }
             }.aspectRatio(state.aspect, matchHeightConstraintsFirst = landscape)) {
                 VideoSurface(vm, Modifier.fillMaxSize())
-                if ((luts.active != null || adjust.active) && !state.hdr && !state.loading) {
-                    CompareSlider(vm, showLabels = showControls, onDragging = { comparing = it })
-                }
+                androidx.compose.animation.AnimatedVisibility(
+                    (luts.active != null || adjust.active) && !state.hdr && !state.loading, enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.quick()),
+                ) { CompareSlider(vm, showLabels = showControls, onDragging = { comparing = it }) }
+                poster?.let { Poster(it, origin, ready = !state.loading, onGone = vm::clearPoster) }
             }
-            if (state.loading) CircularProgressIndicator(color = Amber, strokeWidth = 3.dp)
+            // Most clips open too fast to need this, so it only shows up if there's a wait.
+            AnimatedVisibility(state.loading, enter = fadeIn(Motion.quick(delay = Motion.LONG)), exit = fadeOut(Motion.quick())) {
+                CircularProgressIndicator(color = Amber, strokeWidth = 3.dp)
+            }
         } else {
             ErrorCard(state.error, "Choose another clip", onRetry = vm::retry, onClose = vm::close)
         }
 
         // There's no room for both the title and an error card in landscape.
         val showTitle = showControls && !(landscape && state.error != null)
-        AnimatedVisibility(showTitle, Modifier.align(Alignment.TopCenter).onSizeChanged { if (it.height > 0) topBar = it.height }, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(showTitle, Modifier.align(Alignment.TopCenter).onSizeChanged { if (it.height > 0) topBar = it.height }, enter = Motion.fromTop, exit = Motion.toTop) {
             // There's more room up here in landscape.
             TopBar(state, vm::close, vm::startExport) { if (landscape) stabBar(Modifier.width(430.dp)) }
         }
         AnimatedVisibility(
             showControls && state.error == null,
-            Modifier.align(Alignment.BottomCenter).onSizeChanged { if (it.height > 0) bottomBar = it.height }, enter = fadeIn(), exit = fadeOut(),
+            Modifier.align(Alignment.BottomCenter).onSizeChanged { if (it.height > 0) bottomBar = it.height }, enter = Motion.fromBottom, exit = Motion.toBottom,
         ) {
             Transport(vm, state, landscape, {
                 if (!landscape) {
@@ -207,13 +245,49 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
                 ) { adjusting = it }
             }) { scrubbing = it }
         }
-        if (libraryOpen) LutLibrarySheet(luts, vm::selectLut, vm::deleteLut, importLuts) { libraryOpen = false }
-        if (advancedOpen) StabSheet(stab, vm::setStab, vm::chooseLens) { advancedOpen = false }
-        if (stab.choosingLens) LensSheet(state.gyro?.camera, stab.lenses, vm::searchLenses, vm::pickLens)
+        LutLibrarySheet(libraryOpen, luts, vm::selectLut, vm::deleteLut, importLuts) { libraryOpen = false }
+        StabSheet(advancedOpen, stab, vm::setStab, vm::chooseLens) { advancedOpen = false }
+        LensSheet(stab.choosingLens, state.gyro?.camera, stab.lenses, vm::searchLenses, vm::pickLens)
         stab.problem?.let { StabProblemDialog(it, vm::dismissStabProblem) }
         luts.problem?.let { LutProblemDialog(it, vm::dismissLutProblem) }
-        export?.let { ExportOverlay(it, state.details, vm::cancelExport, vm::dismissExport, vm::startExport) }
+        val shownExport = rememberLast(export)
+        AnimatedVisibility(export != null, enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.quick())) {
+            val card = Modifier.animateEnterExit(scaleIn(Motion.soft(), 0.9f), scaleOut(Motion.quick(), 0.96f))
+            shownExport?.let { ExportOverlay(it, state.details, export != null, card, vm::cancelExport, vm::dismissExport, vm::startExport) }
+        }
     }
+}
+
+/**
+ * The clip's thumbnail, growing out of the button it was picked with. The player starts at the same moment
+ * underneath, and shows through as soon as it's ready.
+ */
+@Composable
+private fun Poster(still: Bitmap, origin: Rect, ready: Boolean, onGone: () -> Unit) {
+    val grown = remember(still) { Animatable(0f) }
+    val fade = remember(still) { Animatable(1f) }
+    var at by remember { mutableStateOf(Rect.Zero) }
+    LaunchedEffect(still) { grown.animateTo(1f, Motion.soft()) }
+    LaunchedEffect(still, ready) {
+        if (!ready) return@LaunchedEffect
+        snapshotFlow { grown.value }.first { it > 0.97f }
+        fade.animateTo(0f, Motion.quick())
+        onGone()
+    }
+    val picture = remember(still) { still.asImageBitmap() }
+    Image(
+        picture, null, Modifier.fillMaxSize().onGloballyPositioned { at = it.boundsInRoot() }.graphicsLayer {
+            if (at.isEmpty) { alpha = 0f; return@graphicsLayer }
+            val from = if (origin.isEmpty) at.center else origin.center
+            val size = 0.3f + 0.7f * grown.value
+            scaleX = size; scaleY = size
+            translationX = (from.x - at.center.x) * (1f - grown.value)
+            translationY = (from.y - at.center.y) * (1f - grown.value)
+            alpha = fade.value * (grown.value * 6f).coerceIn(0f, 1f)
+            shape = RoundedCornerShape(24.dp * (1f - grown.value).coerceAtLeast(0f) / size)
+            clip = true
+        }, contentScale = ContentScale.Crop,
+    )
 }
 
 /** How far to move a centred picture so the bars don't cover it, or cover as little as possible. */
@@ -262,15 +336,17 @@ private fun TopBar(state: PlayerState, onClose: () -> Unit, onExport: () -> Unit
         Spacer(Modifier.width(4.dp))
         Column(Modifier.weight(1f)) {
             Text(state.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (state.details.isNotEmpty()) Text(state.details, color = Mist, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (state.error == null) state.gyro?.let {
-                Text(if (it.found) "Gyro data found" else "No gyro data", color = if (it.found) Amber else Mist, fontSize = 13.sp)
+            // These keep their place while they're empty, so the picture under them doesn't shift.
+            Text(state.details, color = Mist, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (state.error == null) Crossfade(state.gyro?.found, animationSpec = Motion.medium(), label = "gyro") { found ->
+                Text(when (found) { null -> ""; true -> "Gyro data found"; false -> "No gyro data" }, color = if (found == true) Amber else Mist, fontSize = 13.sp)
             }
         }
         if (state.error == null) middle()
-        if (state.error == null && !state.loading) {
-            Spacer(Modifier.width(12.dp))
-            Button(onExport, Modifier.height(44.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
+        AnimatedVisibility(state.error == null && !state.loading, enter = Motion.popIn, exit = Motion.popOut) {
+            val touch = remember { MutableInteractionSource() }
+            Button(onExport, Modifier.padding(start = 12.dp).height(44.dp).pressable(touch),
+                contentPadding = PaddingValues(horizontal = 20.dp), interactionSource = touch) {
                 Text("Export", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
         }
@@ -320,15 +396,12 @@ private fun Transport(
 }
 
 @Composable
-private fun PlayButton(state: PlayerState, size: Dp, onClick: () -> Unit) = FilledIconButton(
-    onClick, Modifier.size(size), shape = CircleShape, colors = IconButtonDefaults.filledIconButtonColors(Color.White, Ink),
-) {
-    val (icon, label) = when {
-        state.ended -> R.drawable.ic_replay to "Replay"
-        state.playing -> R.drawable.ic_pause to "Pause"
-        else -> R.drawable.ic_play to "Play"
-    }
-    Icon(painterResource(icon), label, Modifier.size(size / 2))
+private fun PlayButton(state: PlayerState, size: Dp, onClick: () -> Unit) {
+    val touch = remember { MutableInteractionSource() }
+    FilledIconButton(
+        onClick, Modifier.size(size).pressable(touch, 0.9f), shape = CircleShape,
+        colors = IconButtonDefaults.filledIconButtonColors(Color.White, Ink), interactionSource = touch,
+    ) { PlayPauseIcon(state.playing, state.ended, size / 2) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -364,7 +437,7 @@ private fun ScrubBar(position: Long, duration: Long, trim: Trim?, modifier: Modi
 @Composable
 fun ErrorCard(error: ClipError, closeLabel: String, onRetry: () -> Unit, onClose: () -> Unit) {
     Column(
-        Modifier.safeDrawingPadding().padding(24.dp).widthIn(max = 460.dp)
+        Modifier.appear().safeDrawingPadding().padding(24.dp).widthIn(max = 460.dp)
             .background(Panel, RoundedCornerShape(24.dp)).verticalScroll(rememberScrollState()).padding(24.dp),
     ) {
         Text(error.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium)

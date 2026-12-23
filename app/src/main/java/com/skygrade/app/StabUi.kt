@@ -1,5 +1,6 @@
 package com.skygrade.app
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,15 +15,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,10 +35,10 @@ fun StabBar(
     onAdvanced: () -> Unit, onAdjusting: (Boolean) -> Unit,
 ) {
     var why by remember { mutableStateOf(false) }
-    Row(modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+    AnimatedContent(gyro?.found, modifier.height(48.dp), { Motion.swap() }, Alignment.CenterStart, "gyro") { found -> Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         when {
-            gyro == null -> Text("Checking for gyro data\u2026", color = Mist, fontSize = 14.sp)
-            !gyro.found -> {
+            found == null -> Text("Checking for gyro data\u2026", color = Mist, fontSize = 14.sp)
+            !found -> {
                 Row(
                     Modifier.height(44.dp).background(Color(0xFF2A2D32).copy(alpha = 0.5f), CircleShape).clickable { why = true }.padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -57,16 +52,19 @@ fun StabBar(
                 TextButton({ why = true }) { Text("Why?") }
             }
             else -> {
-                Chip("Stabilise", R.drawable.ic_steady, selected = stab.on, busy = stab.busy && stab.result == null, onClick = onToggle)
+                val waiting = stab.busy && stab.result == null
+                Chip("Stabilise", selected = stab.on, busy = waiting, onClick = onToggle, leading = { SteadyIcon(stab.on && !waiting, waiting, it) })
                 Spacer(Modifier.width(10.dp))
-                if (stab.on) SmoothnessSlider(stab.settings.smoothness, Modifier.weight(1f), { onChange(stab.settings.copy(smoothness = it)) }, onAdjusting)
-                else Text("Tap to smooth out the shakes", Modifier.weight(1f), color = Mist, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                AnimatedContent(stab.on, Modifier.weight(1f), { Motion.swap() }, Alignment.CenterStart, "smoothness") { on ->
+                    if (on) SmoothnessSlider(stab.settings.smoothness, Modifier.fillMaxWidth(), { onChange(stab.settings.copy(smoothness = it)) }, onAdjusting)
+                    else Text("Tap to smooth out the shakes", Modifier.fillMaxWidth(), color = Mist, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 IconButton(onAdvanced, Modifier.size(44.dp)) {
                     Icon(painterResource(R.drawable.ic_tune), "Advanced", Modifier.size(22.dp), tint = Color.White)
                 }
             }
         }
-    }
+    } }
     if (why) NoGyroDialog(gyro?.problem) { why = false }
 }
 
@@ -78,35 +76,16 @@ fun StabProblemDialog(text: String, onClose: () -> Unit) = AlertDialog(
     confirmButton = { TextButton(onClose) { Text("OK") } },
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SmoothnessSlider(value: Float, modifier: Modifier, onChange: (Float) -> Unit, onAdjusting: (Boolean) -> Unit) {
-    DisposableEffect(Unit) { onDispose { onAdjusting(false) } }
-    val percent = (value * 100).roundToInt()
+    val text = "${(value * 100).roundToInt()}%"
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Slider(
-            value = value,
-            onValueChange = {
-                onAdjusting(true)
-                val new = (it * 100).roundToInt() / 100f
-                if (new != value) onChange(new)
-            },
-            onValueChangeFinished = { onAdjusting(false) },
-            modifier = Modifier.weight(1f).semantics {
-                contentDescription = "Smoothness slider"
-                stateDescription = "$percent%"
-            },
-            thumb = { Box(Modifier.size(22.dp).background(Color.White, CircleShape)) },
-            track = {
-                Box(Modifier.fillMaxWidth().height(4.dp).drawBehind {
-                    val round = CornerRadius(size.height / 2)
-                    drawRoundRect(Color.White.copy(alpha = 0.22f), cornerRadius = round)
-                    drawRoundRect(Amber, size = Size(size.width * value, size.height), cornerRadius = round)
-                })
-            },
+        ValueSlider(
+            "Smoothness", value, 0f..1f, StabSettings().smoothness, text, { (it * 100).roundToInt() / 100f },
+            rememberSmoothReset(value, onChange), Modifier.weight(1f), fillFrom = 0f, marked = false, onChange, onAdjusting,
         )
         Column(Modifier.width(58.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("$percent%", color = Color.White, style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
+            Text(text, color = Color.White, style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
             Text("Smooth", color = Mist, fontSize = 11.sp)
         }
     }
@@ -132,11 +111,10 @@ private fun NoGyroDialog(problem: String?, onClose: () -> Unit) = AlertDialog(
     confirmButton = { TextButton(onClose) { Text("OK") } },
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StabSheet(stab: StabState, onChange: (StabSettings) -> Unit, onLens: () -> Unit, onClose: () -> Unit) {
+fun StabSheet(open: Boolean, stab: StabState, onChange: (StabSettings) -> Unit, onLens: () -> Unit, onClose: () -> Unit) {
     val s = stab.settings
-    ModalBottomSheet(onClose, containerColor = Panel, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    Sheet(open, onClose) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
             Text("Advanced", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(8.dp))
@@ -157,8 +135,9 @@ fun StabSheet(stab: StabState, onChange: (StabSettings) -> Unit, onLens: () -> U
                 Text("Gyro timing: ${s.gyroDelayMs} ms", color = Color.White, fontSize = 16.sp)
                 Text("This camera doesn't say exactly when its gyro data starts. If the picture wobbles, move this until it stops.",
                     color = Mist, fontSize = 13.sp, lineHeight = 18.sp)
-                Slider(s.gyroDelayMs.toFloat(), { onChange(s.copy(gyroDelayMs = it.roundToInt())) },
-                    Modifier.semantics { contentDescription = "Gyro timing slider" }, valueRange = -200f..200f)
+                val delay = { ms: Float -> onChange(s.copy(gyroDelayMs = ms.roundToInt())) }
+                ValueSlider("Gyro timing", s.gyroDelayMs.toFloat(), -200f..200f, 0f, "${s.gyroDelayMs} ms", { it.roundToInt().toFloat() },
+                    rememberSmoothReset(s.gyroDelayMs.toFloat(), delay), Modifier.fillMaxWidth(), onChange = delay, onAdjusting = {})
             }
             if (stab.on && result != null && result.shader.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
@@ -187,11 +166,13 @@ private fun Switched(title: String, detail: String, on: Boolean, onChange: (Bool
 }
 
 /** Only for clips that don't say what they were filmed with. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LensSheet(camera: String?, lenses: List<Lens>?, onSearch: (String) -> Unit, onPick: (Lens?) -> Unit) {
-    var text by remember { mutableStateOf(camera.orEmpty()) }
-    ModalBottomSheet({ onPick(null) }, containerColor = Panel, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+fun LensSheet(open: Boolean, camera: String?, found: List<Lens>?, onSearch: (String) -> Unit, onPick: (Lens?) -> Unit) {
+    var text by remember(open) { mutableStateOf(camera.orEmpty()) }
+    val last = rememberLast(found)
+    // Keeps the list while it slides away.
+    val lenses = if (open) found else last
+    Sheet(open, { onPick(null) }) {
         Column(Modifier.fillMaxHeight(0.85f).padding(horizontal = 24.dp)) {
             Text("Which lens was this filmed with?", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
             Text("This clip doesn't say. Pick the camera and the setting you used, and it'll be remembered.", color = Mist, fontSize = 14.sp, lineHeight = 20.sp)

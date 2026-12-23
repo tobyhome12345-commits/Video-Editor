@@ -1,13 +1,18 @@
 package com.skygrade.app
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
+import android.util.Size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -25,11 +30,13 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.ClipExporter
+import com.skygrade.app.grade.CubeLut
 import com.skygrade.app.grade.GradeEffect
 import com.skygrade.app.grade.GradeRenderersFactory
 import com.skygrade.app.grade.GradeSettings
 import com.skygrade.app.grade.LutEntry
 import com.skygrade.app.grade.LutException
+import com.skygrade.app.grade.LutFade
 import com.skygrade.app.grade.LutLibrary
 import com.skygrade.app.grade.Steady
 import com.skygrade.app.grade.Tool
@@ -41,6 +48,11 @@ import com.skygrade.app.gyro.Lens
 import com.skygrade.app.gyro.StabResult
 import com.skygrade.app.gyro.StabSettings
 import com.skygrade.app.gyro.StabStore
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,11 +66,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.concurrent.CopyOnWriteArraySet
 
 data class PlayerState(
     val uri: Uri? = null,
@@ -137,6 +144,17 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     /** One at a time and in order, so the last change always wins. */
     private val stabLock = Mutex()
 
+    /** A still of the clip that's opening, to look at until the video is there. */
+    private val _poster = MutableStateFlow<Bitmap?>(null)
+    val poster = _poster.asStateFlow()
+    private var posterJob: Job? = null
+
+    private var fadeJob: Job? = null
+    private var sweepJob: Job? = null
+    /** Where the line goes back to after the sweep. */
+    private var sweepHome = 0f
+    private val seen = app.getSharedPreferences("seen", Context.MODE_PRIVATE)
+
     /** Null when nothing is being exported. */
     private val _export = MutableStateFlow<ExportState?>(null)
     val export = _export.asStateFlow()
@@ -200,10 +218,23 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         }
         changeTrim(null)
         open(uri, 0L, play = true)
+        if (Motion.scale(getApplication()) > 0) posterJob = viewModelScope.launch {
+            // The gallery already made this one, so the player never has to wait for it.
+            val still = withContext(Dispatchers.IO) {
+                runCatching { getApplication<Application>().contentResolver.loadThumbnail(uri, Size(512, 512), null) }.getOrNull()
+            } ?: return@launch
+            if (!_state.value.loading || _state.value.error != null) return@launch
+            // The real shape comes with the video track.
+            if (videoFormat == null) _state.update { it.copy(aspect = still.width.toFloat() / still.height) }
+            _poster.value = still
+        }
     }
+
+    fun clearPoster() { _poster.value = null }
 
     private fun open(uri: Uri, startMs: Long, play: Boolean) {
         forgetGyro()
+        settle()
         saved[KEY_URI] = uri
         videoFormat = null
         recoveries = 0
@@ -236,6 +267,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     fun close() {
         forgetGyro()
+        settle()
         player.stop()
         player.clearMediaItems()
         saved.remove<Uri>(KEY_URI)
@@ -413,6 +445,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         val format = videoFormat
         if (state.uri == null || format == null || state.durationMs <= 0 || exportJob?.isActive == true) return
         pause()
+        settle()
         _export.value = ExportState.Running(0f)
         exportJob = viewModelScope.launch {
             val app = getApplication<Application>()
@@ -422,7 +455,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 stabJob?.join()
                 // A copy, so nothing can change the look halfway. The before side stays out of it.
                 val look = GradeSettings().also {
-                    it.lut = grade.lut
+                    it.lut = grade.lut // without any fade
                     it.adjustments = grade.adjustments
                     it.bypass = grade.bypass
                     it.steady = grade.steady
@@ -469,15 +502,14 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         saved[KEY_LUT] = entry?.id
         _luts.update { it.copy(active = entry) }
         if (entry == null) {
-            grade.lut = null
-            redraw()
+            fadeTo(null)
             return
         }
         lutJob = viewModelScope.launch {
             val lut = withContext(Dispatchers.IO) { runCatching { library.load(entry.id) } }
             lut.onSuccess {
-                grade.lut = it
-                redraw()
+                fadeTo(it)
+                sweepOnce()
             }.onFailure {
                 selectLut(null)
                 _luts.update { it.copy(problem = "\u201c${entry.name}\u201d couldn't be opened. Try importing it again.") }
@@ -518,11 +550,80 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     fun dismissLutProblem() = _luts.update { it.copy(problem = null) }
 
+    /** The new look fades in over the old one. The GPU mixes them in the same pass as the rest of the grade. */
+    private fun fadeTo(lut: CubeLut?) {
+        fadeJob?.cancel()
+        val now = grade.fade
+        val old = if (now.amount >= 0.5f) now.to else now.from
+        if (!canAnimateVideo()) {
+            grade.lut = lut
+            redraw()
+            return
+        }
+        fadeJob = viewModelScope.launch { animateVideo(Motion.MEDIUM) { grade.fade = LutFade(lut, old, it) } }
+    }
+
+    /** With the very first LUT, the line sweeps across the picture once to show what it does. Touching it stops it. */
+    private fun sweepOnce() {
+        if (!canAnimateVideo() || seen.getBoolean("sweep", false)) return
+        seen.edit { putBoolean("sweep", true) }
+        val home = _split.value
+        sweepHome = home
+        sweepJob = viewModelScope.launch {
+            fadeJob?.join()
+            fun go(from: Float, to: Float): (Float) -> Unit = { showSplit(from + (to - from) * it) }
+            animateVideo(Motion.MEDIUM, go(home, 1f))
+            animateVideo(Motion.LONG, go(1f, 0f))
+            animateVideo(Motion.MEDIUM, go(0f, home))
+        }
+    }
+
+    private fun canAnimateVideo() = _state.value.run { uri != null && !loading && error == null && !hdr } &&
+        _export.value == null && Motion.scale(getApplication()) > 0
+
+    /** Finishes everything that's still moving on the video, before something else takes over. */
+    private fun settle() {
+        posterJob?.cancel()
+        _poster.value = null
+        fadeJob?.cancel()
+        grade.lut = grade.fade.to
+        if (sweepJob?.isActive == true) {
+            sweepJob?.cancel()
+            showSplit(sweepHome)
+        }
+    }
+
+    /** Runs [step] with 0 to 1. A playing clip shows each change with its next frame, so this never adds work to playback. */
+    private suspend fun animateVideo(ms: Int, step: (Float) -> Unit) {
+        val length = ms * Motion.scale(getApplication())
+        val start = SystemClock.uptimeMillis()
+        var drawn = grade.drawn - 1
+        var asked = 0L
+        while (true) {
+            val now = SystemClock.uptimeMillis()
+            val part = if (length > 0) ((now - start) / length).coerceAtMost(1f) else 1f
+            step(Motion.ease(part))
+            // On a paused clip, wait for one redraw before asking for the next, or a slow phone would fall behind.
+            if (part >= 1f || grade.drawn != drawn || now - asked > 250) {
+                drawn = grade.drawn
+                asked = now
+                redraw()
+            }
+            if (part >= 1f) return
+            delay(8)
+        }
+    }
+
+    private fun showSplit(value: Float) {
+        _split.value = value
+        grade.split = value
+    }
+
     fun setSplit(value: Float) {
+        sweepJob?.cancel()
         val split = value.coerceIn(0f, 1f)
-        _split.value = split
         saved[KEY_SPLIT] = split
-        grade.split = split
+        showSplit(split)
         redraw()
     }
 

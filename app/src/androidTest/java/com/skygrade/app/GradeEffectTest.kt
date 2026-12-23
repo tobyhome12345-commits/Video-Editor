@@ -6,8 +6,10 @@ import androidx.media3.common.GlTextureInfo
 import androidx.media3.common.util.GlUtil
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.skygrade.app.grade.Adjustments
+import com.skygrade.app.grade.CubeLut
 import com.skygrade.app.grade.GradeSettings
 import com.skygrade.app.grade.GradeShaderProgram
+import com.skygrade.app.grade.LutFade
 import com.skygrade.app.grade.TenBitGlObjectsProvider
 import org.junit.After
 import org.junit.Assert.*
@@ -116,6 +118,24 @@ class GradeEffectTest {
             if (x < 256) assertArrayEquals("before, x=$x", input(x, 0), both[x])
             else assertArrayEquals("after, x=$x", after[x], both[x])
         }
+    }
+
+    @Test fun fadingBetweenLuts_mixesTheTwoLooks() {
+        val old = testLut(17)
+        val new = CubeLut.parse(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().context.assets.open("SkyGrade-Starter.cube"))
+        settings.adjustments = Adjustments(strength = 0.8f)
+        fun look(lut: CubeLut?): Array<IntArray> { settings.lut = lut; return draw() }
+        val looks = mapOf(null to look(null), old to look(old), new to look(new))
+        for ((from, to) in listOf(null to old, old to new, new to null)) for (amount in listOf(0f, 0.3f, 0.75f, 1f)) {
+            settings.fade = LutFade(to, from, amount)
+            val out = draw()
+            var worst = 0f
+            for (i in out.indices) for (c in 0..2)
+                worst = maxOf(worst, abs(out[i][c] - (looks.getValue(from)[i][c] * (1 - amount) + looks.getValue(to)[i][c] * amount)))
+            assertTrue("fade at $amount is off by $worst of 1023", worst < 2.5f)
+        }
+        // A new clip or an export never starts halfway.
+        assertEquals(1f, GradeSettings().fade.amount)
     }
 
     @Test fun hdrClipsAreLeftAlone() {

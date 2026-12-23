@@ -20,6 +20,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        useFastestScreen()
         val clear = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(SystemBarStyle.dark(clear), SystemBarStyle.dark(clear))
         setContent {
@@ -30,6 +31,14 @@ class MainActivity : ComponentActivity() {
                 )
             ) { AppScreen(viewModel) }
         }
+    }
+
+    /** Phones can slow the screen down to match a 30 fps video, which would make everything around it less smooth. */
+    private fun useFastestScreen() {
+        val now = display?.mode ?: return
+        val fastest = display.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .maxOfOrNull { it.refreshRate } ?: return
+        window.attributes = window.attributes.apply { preferredRefreshRate = fastest }
     }
 
     override fun onStop() {
