@@ -94,6 +94,13 @@ class PlaybackTest {
         return uri
     }
 
+    /** For files that aren't really videos: Android's gallery notices and removes those by itself. */
+    private fun copyToApp(asset: String): Uri {
+        val file = File(context.cacheDir, asset)
+        file.outputStream().use { out -> instrumentation.context.assets.open(asset).use { it.copyTo(out) } }
+        return Uri.fromFile(file)
+    }
+
     private fun hash(uri: Uri) = context.contentResolver.openInputStream(uri)!!.use {
         MessageDigest.getInstance("SHA-256").digest(it.readBytes()).toList()
     }
@@ -220,8 +227,9 @@ class PlaybackTest {
         Thread.sleep(1500)
         assertFalse(vm { it.player.playWhenReady })
         context.startActivity(context.packageManager.getLaunchIntentForPackage(context.packageName)!!)
+        val play = find(By.desc("Play"))
         shot("9_back_in_app")
-        find(By.desc("Play")).click()
+        play.click()
         find(By.desc("Pause"))
         val from = vm { it.player.currentPosition }
         waitUntil("playing again") { vm { it.player.currentPosition } > from }
@@ -231,15 +239,14 @@ class PlaybackTest {
     @Test fun badFiles_showClearErrors() {
         val cases = listOf("broken.mp4" to "This file can't be read as a video", "sound_only.mp4" to "No video found in this file")
         for ((asset, title) in cases) {
-            val uri = addToGallery(asset)
-            vm { it.open(uri) }
+            vm { it.open(copyToApp(asset)) }
             find(By.text(title))
             shot("7_error_${asset.substringBefore('.')}")
             find(By.text("Choose another clip")).click()
             find(By.text("Choose from gallery"))
         }
         // ProRes: the wording depends on how far Android gets, but there must be an error, never a black screen.
-        vm { it.open(addToGallery("prores.mov")) }
+        vm { it.open(copyToApp("prores.mov")) }
         find(By.text("Choose another clip"))
         shot("7_error_prores")
         find(By.text("Choose another clip")).click()
