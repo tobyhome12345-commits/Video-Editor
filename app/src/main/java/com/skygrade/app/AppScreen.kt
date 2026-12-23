@@ -38,6 +38,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -106,15 +107,17 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
     var controls by remember(state.uri) { mutableStateOf(true) }
     var scrubbing by remember { mutableStateOf(false) }
     var comparing by remember { mutableStateOf(false) }
+    var adjusting by remember { mutableStateOf(false) }
     var libraryOpen by remember { mutableStateOf(false) }
     val luts by vm.luts.collectAsStateWithLifecycle()
+    val adjust by vm.adjust.collectAsStateWithLifecycle()
     // LUT files have no type Android knows, so the picker has to show every file.
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), vm::importLuts)
     val importLuts = { picker.launch(arrayOf("*/*")) }
-    val busy = scrubbing || comparing || libraryOpen
+    val busy = scrubbing || comparing || adjusting || libraryOpen
 
     // In landscape the controls sit on top of the picture, so get them out of the way.
-    LaunchedEffect(controls, state.playing, busy, landscape, luts.active) {
+    LaunchedEffect(controls, state.playing, busy, landscape, luts.active, adjust) {
         if (landscape && controls && state.playing && !busy) {
             delay(3000)
             controls = false
@@ -133,7 +136,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
         if (state.error == null) {
             Box(Modifier.aspectRatio(state.aspect, matchHeightConstraintsFirst = landscape)) {
                 VideoSurface(vm, Modifier.fillMaxSize())
-                if (luts.active != null && !state.hdr && !state.loading) {
+                if ((luts.active != null || adjust.active) && !state.hdr && !state.loading) {
                     CompareSlider(vm, showLabels = showControls, onDragging = { comparing = it })
                 }
             }
@@ -150,7 +153,13 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
         AnimatedVisibility(
             showControls && state.error == null, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut(),
         ) {
-            Transport(vm, state, { LutBar(luts, state.hdr, vm::selectLut, importLuts) { libraryOpen = true } }) { scrubbing = it }
+            Transport(vm, state, landscape, {
+                LutBar(luts, state.hdr, vm::selectLut, importLuts) { libraryOpen = true }
+                if (!state.hdr) {
+                    Spacer(Modifier.height(if (landscape) 4.dp else 10.dp))
+                    AdjustBar(adjust, luts.active != null, landscape, vm::setAdjust) { adjusting = it }
+                }
+            }) { scrubbing = it }
         }
         if (libraryOpen) LutLibrarySheet(luts, vm::selectLut, vm::deleteLut, importLuts) { libraryOpen = false }
         luts.problem?.let { LutProblemDialog(it, vm::dismissLutProblem) }
@@ -193,40 +202,56 @@ private fun TopBar(state: PlayerState, onClose: () -> Unit) {
 }
 
 @Composable
-private fun Transport(vm: PlayerViewModel, state: PlayerState, lutBar: @Composable () -> Unit, onScrubbing: (Boolean) -> Unit) {
+private fun Transport(
+    vm: PlayerViewModel, state: PlayerState, landscape: Boolean, look: @Composable () -> Unit, onScrubbing: (Boolean) -> Unit,
+) {
     val position by vm.position.collectAsStateWithLifecycle()
     Column(
         Modifier
             .fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
             .windowInsetsPadding(barInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-            .padding(top = 24.dp, bottom = 16.dp),
+            .padding(top = 24.dp, bottom = if (landscape) 4.dp else 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        lutBar()
-        Spacer(Modifier.height(4.dp))
-        ScrubBar(
-            position, state.durationMs, Modifier.padding(horizontal = 24.dp),
-            onScrub = { onScrubbing(true); vm.scrubTo(it) },
-            onDone = { vm.endScrub(); onScrubbing(false) },
-        )
-        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-            val time = TextStyle(fontSize = 14.sp, fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium)
-            Text(formatTime(position), Modifier.weight(1f), color = Color.White, style = time)
-            FilledIconButton(
-                vm::togglePlay, Modifier.size(64.dp), shape = CircleShape,
-                colors = IconButtonDefaults.filledIconButtonColors(Color.White, Ink),
-            ) {
-                val (icon, label) = when {
-                    state.ended -> R.drawable.ic_replay to "Replay"
-                    state.playing -> R.drawable.ic_pause to "Pause"
-                    else -> R.drawable.ic_play to "Play"
-                }
-                Icon(painterResource(icon), label, Modifier.size(32.dp))
+        look()
+        val time = TextStyle(fontSize = 14.sp, fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium)
+        val scrubBar = @Composable { modifier: Modifier ->
+            ScrubBar(
+                position, state.durationMs, modifier,
+                onScrub = { onScrubbing(true); vm.scrubTo(it) },
+                onDone = { vm.endScrub(); onScrubbing(false) },
+            )
+        }
+        if (landscape) Row(
+            // One row, because height is precious here.
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+        ) {
+            PlayButton(state, 48.dp, vm::togglePlay)
+            Text(formatTime(position), color = Color.White, style = time)
+            scrubBar(Modifier.weight(1f))
+            Text(formatTime(state.durationMs), color = Mist, style = time)
+        } else {
+            scrubBar(Modifier.padding(horizontal = 24.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(formatTime(position), Modifier.weight(1f), color = Color.White, style = time)
+                PlayButton(state, 60.dp, vm::togglePlay)
+                Text(formatTime(state.durationMs), Modifier.weight(1f), color = Mist, style = time, textAlign = TextAlign.End)
             }
-            Text(formatTime(state.durationMs), Modifier.weight(1f), color = Mist, style = time, textAlign = TextAlign.End)
         }
     }
+}
+
+@Composable
+private fun PlayButton(state: PlayerState, size: Dp, onClick: () -> Unit) = FilledIconButton(
+    onClick, Modifier.size(size), shape = CircleShape, colors = IconButtonDefaults.filledIconButtonColors(Color.White, Ink),
+) {
+    val (icon, label) = when {
+        state.ended -> R.drawable.ic_replay to "Replay"
+        state.playing -> R.drawable.ic_pause to "Pause"
+        else -> R.drawable.ic_play to "Play"
+    }
+    Icon(painterResource(icon), label, Modifier.size(size / 2))
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

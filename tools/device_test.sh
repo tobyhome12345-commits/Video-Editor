@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # Installs the APKs on the running emulator, runs the on-device tests and collects the screenshots.
 set -u
-# Usage: device_test.sh <apks dir> <results dir> <colour|app> <core|all>
+# Usage: device_test.sh <apks dir> <results dir> <colour|look|play> <core|all>
 # Every push runs the core app tests, to keep it quick. Starting the workflow by hand runs all of them.
 apks=$1; out=$2; suite=$3; amount=$4; pkg=com.skygrade.app
 mkdir -p "$out"
-if [ "$suite" = colour ]; then
-  tests="$pkg.GradeEffectTest"
-elif [ "$amount" = core ]; then
-  tests="$pkg.LutTest#importFromFiles_compareByFinger_andSwitchLooks,$pkg.LutTest#allThreeSizes_areExactOnScreen_andSavedForNextTime"
-  tests+=",$pkg.LutTest#lutStaysOn_whilePlaying_scrubbing_andInLandscape,$pkg.PlaybackTest#galleryImport_play_pause_scrub_replay_andOriginalUntouched"
-else
-  tests="$pkg.LutTest,$pkg.PlaybackTest"
-fi
+case "$suite-$amount" in
+  colour-*) tests="$pkg.GradeEffectTest" ;;
+  look-core) tests="$pkg.AdjustTest,$pkg.LutTest#importFromFiles_compareByFinger_andSwitchLooks" ;;
+  look-all) tests="$pkg.AdjustTest,$pkg.LutTest" ;;
+  play-core)
+    tests="$pkg.LutTest#lutStaysOn_whilePlaying_scrubbing_andInLandscape"
+    tests+=",$pkg.PlaybackTest#galleryImport_play_pause_scrub_replay_andOriginalUntouched" ;;
+  play-all) tests="$pkg.PlaybackTest" ;;
+  *) echo "Unknown suite: $suite-$amount"; exit 2 ;;
+esac
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 # Android's one-time "Viewing full screen" tip would cover the app.

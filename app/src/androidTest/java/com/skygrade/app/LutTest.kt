@@ -15,7 +15,6 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
-import kotlin.math.abs
 
 /** The LUT library, the live preview and the before/after slider, on real frames on the real screen. */
 @RunWith(AndroidJUnit4::class)
@@ -28,26 +27,6 @@ class LutTest : DeviceTest() {
         vm { it.importLuts(files.toList()) }
         waitUntil("LUTs imported") { vm { !it.luts.value.busy } }
     }
-
-    private fun setSplit(value: Float) {
-        vm { it.setSplit(value) }
-        Thread.sleep(1200)
-    }
-
-    /** How far apart two pictures are on average, from 0 to 255, over part of the width. Skips the line and its handle. */
-    private fun difference(a: Bitmap, b: Bitmap, from: Float, to: Float, look: (Int) -> FloatArray = ::colour): Double {
-        var sum = 0.0; var n = 0
-        // Rows of the 16:9 video that sit clear of the handle and its labels.
-        for (y in a.height * 60 / 100 until a.height * 90 / 100 step 6)
-            for (x in (a.width * from).toInt() until (a.width * to).toInt() step 6) {
-                val p = look(a.getPixel(x, y)); val q = colour(b.getPixel(x, y))
-                for (c in 0..2) sum += abs(p[c] - q[c]) * 255
-                n += 3
-            }
-        return sum / n
-    }
-
-    private fun colour(pixel: Int) = floatArrayOf((pixel shr 16 and 255) / 255f, (pixel shr 8 and 255) / 255f, (pixel and 255) / 255f)
 
     private fun lutError(before: Bitmap, after: Bitmap, lut: CubeLut) =
         difference(before, after, 0.02f, 0.98f) { p -> colour(p).let { lut.lookUp(it[0], it[1], it[2]) } }
@@ -102,7 +81,7 @@ class LutTest : DeviceTest() {
         assertLutIsExactOnScreen(original, picture(), starter)
         shot("12_all_after")
 
-        find(By.text("Original")).click()
+        find(By.text("No LUT")).click()
         Thread.sleep(1200)
         assertTrue("back to the original", difference(original, picture(), 0.02f, 0.98f) < 1.5)
     }

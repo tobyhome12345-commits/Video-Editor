@@ -1,6 +1,8 @@
 package com.skygrade.app
 
+import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.CubeLut
+import kotlin.math.log10
 import kotlin.math.pow
 
 /** A strong, lopsided look, so mixed-up colour channels or a flipped axis can't go unnoticed. */
@@ -40,4 +42,25 @@ fun CubeLut.lookUp(r: Float, g: Float, b: Float): FloatArray {
         for (c in 0..2) out[c] += weight * rgb[i + c]
     }
     return out
+}
+
+private fun undoDLog(y: Double) = if (y <= 0.14) (y - 0.0929) / 6.025 else (10.0.pow(3.89616 * y - 2.27752) - 0.0108) / 0.9892
+private fun dLog(x: Double) = if (x <= 0.0078) 6.025 * x + 0.0929 else log10(x * 0.9892 + 0.0108) * 0.256663 + 0.584555
+
+/** The whole grade on the CPU: exposure, LUT, strength, contrast, saturation. */
+fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments): FloatArray {
+    val exposed = DoubleArray(3) { dLog(undoDLog(color[it].toDouble()) * 2.0.pow(a.exposure.toDouble())) }
+    val looked = lut?.lookUp(exposed[0].toFloat(), exposed[1].toFloat(), exposed[2].toFloat())
+    val contrasty = DoubleArray(3) {
+        val x = (if (looked == null) exposed[it] else exposed[it] + (looked[it] - exposed[it]) * a.strength).coerceIn(0.0, 1.0)
+        val mid = 0.45
+        val power = 2.0.pow(a.contrast.toDouble())
+        when {
+            a.contrast < 0 -> mid + (x - mid) * (1 + 0.7 * a.contrast)
+            x < mid -> mid * (x / mid).pow(power)
+            else -> 1 - (1 - mid) * ((1 - x) / (1 - mid)).pow(power)
+        }
+    }
+    val grey = contrasty[0] * 0.2126 + contrasty[1] * 0.7152 + contrasty[2] * 0.0722
+    return FloatArray(3) { (grey + (contrasty[it] - grey) * (1 + a.saturation)).coerceIn(0.0, 1.0).toFloat() }
 }

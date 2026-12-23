@@ -22,12 +22,14 @@ import androidx.media3.common.VideoFrameProcessor
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.GradeEffect
 import com.skygrade.app.grade.GradeRenderersFactory
 import com.skygrade.app.grade.GradeSettings
 import com.skygrade.app.grade.LutEntry
 import com.skygrade.app.grade.LutException
 import com.skygrade.app.grade.LutLibrary
+import com.skygrade.app.grade.Tool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -50,7 +52,7 @@ data class PlayerState(
     val playing: Boolean = false,
     val ended: Boolean = false,
     val error: ClipError? = null,
-    /** HDR clips play normally, but LUTs aren't made for them. */
+    /** HDR clips play normally, but LUTs and sliders aren't made for them. */
     val hdr: Boolean = false,
 )
 
@@ -80,6 +82,10 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     /** Where the before/after line sits across the picture, from 0 to 1. */
     private val _split = MutableStateFlow(saved[KEY_SPLIT] ?: 0.5f)
     val split = _split.asStateFlow()
+
+    private val _adjust = MutableStateFlow(
+        saved.get<FloatArray>(KEY_ADJUST)?.let { Adjustments(it[0], it[1], it[2], it[3]) } ?: Adjustments())
+    val adjust = _adjust.asStateFlow()
 
     private var lutJob: Job? = null
     private var ticker: Job? = null
@@ -115,6 +121,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     init {
         grade.split = _split.value
+        grade.adjustments = _adjust.value
         viewModelScope.launch {
             val entries = withContext(Dispatchers.IO) { library.list() }
             _luts.update { it.copy(library = entries) }
@@ -270,6 +277,14 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         redraw()
     }
 
+    fun setAdjust(tool: Tool, value: Float) {
+        val new = _adjust.value.with(tool, value.coerceIn(tool.min, tool.max))
+        _adjust.value = new
+        saved[KEY_ADJUST] = floatArrayOf(new.strength, new.exposure, new.contrast, new.saturation)
+        grade.adjustments = new
+        redraw()
+    }
+
     /** While playing, the next frame picks up changes by itself. A paused frame needs a nudge. */
     private fun redraw() {
         if (!player.isPlaying) player.setVideoEffects(VideoFrameProcessor.REDRAW)
@@ -397,5 +412,6 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         const val KEY_POSITION = "position"
         const val KEY_LUT = "lut"
         const val KEY_SPLIT = "split"
+        const val KEY_ADJUST = "adjust"
     }
 }

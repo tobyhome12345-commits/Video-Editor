@@ -117,7 +117,7 @@ private fun SideLabel(text: String) = Text(
 fun LutBar(luts: LutState, hdr: Boolean, onSelect: (LutEntry?) -> Unit, onImport: () -> Unit, onLibrary: () -> Unit) {
     if (hdr) {
         Text(
-            "This is an HDR clip, so LUTs are off. They work on D-Log and normal clips.",
+            "This is an HDR clip, so LUTs and sliders are off. They work on D-Log and normal clips.",
             Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Mist, fontSize = 14.sp,
         )
         return
@@ -125,7 +125,7 @@ fun LutBar(luts: LutState, hdr: Boolean, onSelect: (LutEntry?) -> Unit, onImport
     val list = rememberLazyListState()
     LaunchedEffect(luts.active?.id, luts.library) {
         val i = luts.library.indexOfFirst { it.id == luts.active?.id }
-        // "Original" comes before the first LUT.
+        // "No LUT" comes before the first LUT.
         if (i >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == i + 1 && it.offset >= 0 }) list.animateScrollToItem(i)
     }
     Row(Modifier.fillMaxWidth().padding(start = 24.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -139,7 +139,7 @@ fun LutBar(luts: LutState, hdr: Boolean, onSelect: (LutEntry?) -> Unit, onImport
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                item("none") { Chip("Original", selected = luts.active == null) { onSelect(null) } }
+                item("none") { Chip("No LUT", selected = luts.active == null) { onSelect(null) } }
                 items(luts.library, { it.id }) { lut -> Chip(lut.name, selected = luts.active?.id == lut.id) { onSelect(lut) } }
             }
         }

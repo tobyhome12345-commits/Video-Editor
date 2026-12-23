@@ -129,4 +129,24 @@ abstract class DeviceTest {
         }
         return sum.toDouble() / n
     }
+
+    protected fun setSplit(value: Float) {
+        vm { it.setSplit(value) }
+        Thread.sleep(1200)
+    }
+
+    /** How far apart two pictures are on average, from 0 to 255, over part of the width. Skips the line and its handle. */
+    protected fun difference(a: Bitmap, b: Bitmap, from: Float, to: Float, look: (Int) -> FloatArray = ::colour): Double {
+        var sum = 0.0; var n = 0
+        // Rows of the 16:9 video that sit clear of the handle and its labels.
+        for (y in a.height * 60 / 100 until a.height * 90 / 100 step 6)
+            for (x in (a.width * from).toInt() until (a.width * to).toInt() step 6) {
+                val p = look(a.getPixel(x, y)); val q = colour(b.getPixel(x, y))
+                for (c in 0..2) sum += abs(p[c] - q[c]) * 255
+                n += 3
+            }
+        return sum / n
+    }
+
+    protected fun colour(pixel: Int) = floatArrayOf((pixel shr 16 and 255) / 255f, (pixel shr 8 and 255) / 255f, (pixel and 255) / 255f)
 }

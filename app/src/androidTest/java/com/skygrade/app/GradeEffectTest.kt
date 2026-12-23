@@ -5,6 +5,7 @@ import android.opengl.GLES30
 import androidx.media3.common.GlTextureInfo
 import androidx.media3.common.util.GlUtil
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.GradeSettings
 import com.skygrade.app.grade.GradeShaderProgram
 import com.skygrade.app.grade.TenBitGlObjectsProvider
@@ -85,8 +86,29 @@ class GradeEffectTest {
         }
     }
 
+    @Test fun slidersMatchTheMaths() {
+        val looks = listOf(
+            Adjustments(exposure = 1f), Adjustments(exposure = -2f), Adjustments(strength = 0.4f), Adjustments(contrast = 0.7f),
+            Adjustments(contrast = -0.6f), Adjustments(saturation = 0.8f), Adjustments(saturation = -1f),
+            Adjustments(strength = 0.75f, exposure = 0.5f, contrast = 0.3f, saturation = 0.2f),
+        )
+        for (lut in listOf(null, testLut(33))) for (look in looks) {
+            settings.lut = lut
+            settings.adjustments = look
+            val out = draw()
+            var worst = 0f
+            for (i in out.indices) {
+                val color = input(i % width, i / width).map { it / 1023f }.toFloatArray()
+                val expected = grade(color, lut, look)
+                for (c in 0..2) worst = maxOf(worst, abs(out[i][c] - expected[c] * 1023))
+            }
+            assertTrue("$look with LUT ${lut != null} is off by $worst of 1023", worst < 4f)
+        }
+    }
+
     @Test fun splitKeepsTheLeftSideOriginal() {
         settings.lut = testLut(17)
+        settings.adjustments = Adjustments(exposure = 1f, contrast = 0.5f)
         val after = draw()
         settings.split = 0.25f
         val both = draw()
@@ -98,6 +120,7 @@ class GradeEffectTest {
 
     @Test fun hdrClipsAreLeftAlone() {
         settings.lut = testLut(17)
+        settings.adjustments = Adjustments(exposure = 1f, saturation = 1f)
         settings.bypass = true
         assertArrayEquals(input(500, 0), draw()[500])
     }

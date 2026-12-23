@@ -48,7 +48,8 @@ jobs:
         # swangle reads back exact 10-bit colours but is very slow with 4K. swiftshader is the other way round.
         include:
           - { suite: colour, gpu: swangle_indirect }
-          - { suite: app, gpu: swiftshader_indirect }
+          - { suite: look, gpu: swiftshader_indirect }
+          - { suite: play, gpu: swiftshader_indirect }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
