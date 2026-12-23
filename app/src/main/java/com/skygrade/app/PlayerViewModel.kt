@@ -52,6 +52,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     private var ticker: Job? = null
     private var videoFormat: Format? = null
+    private var formatSupported = true
 
     /** Decoders that accepted the current clip but then couldn't play it. */
     private val failedDecoders = CopyOnWriteArraySet<String>()
@@ -170,7 +171,12 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
         override fun onPlayerError(error: PlaybackException) {
             if (switchDecoder(error)) player.prepare()
-            else _state.update { it.copy(error = describePlaybackError(error.errorCode, videoFormat), loading = false) }
+            else {
+                // Failing on a format the phone never claimed to support isn't an interruption, so say what it really is.
+                val code = if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED && !formatSupported)
+                    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES else error.errorCode
+                _state.update { it.copy(error = describePlaybackError(code, videoFormat), loading = false) }
+            }
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
@@ -211,6 +217,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 val i = (0 until chosen.length).first { chosen.isTrackSelected(it) }
                 val format = chosen.getTrackFormat(i)
                 videoFormat = format
+                formatSupported = chosen.isTrackSupported(i)
                 // With GPU effects on, Media3 doesn't report the video size, so take the shape from the track.
                 _state.update { it.copy(details = format.summary(), aspect = format.displayAspect() ?: it.aspect) }
             }

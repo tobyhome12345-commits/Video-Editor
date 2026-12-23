@@ -3,9 +3,13 @@ package com.skygrade.app
 import android.content.ContentValues
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.media.MediaCodecInfo.CodecProfileLevel
+import android.media.MediaCodecList
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
+import androidx.media3.common.MimeTypes
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -107,7 +111,7 @@ class PlaybackTest {
     }
 
     @Test fun galleryImport_play_pause_scrub_replay_andOriginalUntouched() {
-        val uri = addToGallery("flight_dlog_4k.mp4")
+        val uri = addToGallery("flight_4k_8bit.mp4")
         val before = hash(uri)
         shot("1_home")
 
@@ -119,8 +123,7 @@ class PlaybackTest {
         waitUntil("clip playing") { vm { it.state.value.run { playing && !loading && error == null } && it.player.currentPosition > 300 } }
         find(By.textContains("3840 × 2160"))
         find(By.textContains("29.97 fps"))
-        find(By.textContains("10-bit"))
-        shot("2_playing_4k_10bit")
+        shot("2_playing_4k")
 
         find(By.desc("Pause")).click()
         find(By.desc("Play"))
@@ -152,10 +155,27 @@ class PlaybackTest {
         assertEquals("the original file must never change", before, hash(uri))
     }
 
+    /** Plays wherever the device can decode 10-bit HEVC. Emulators often can't, and must then say so clearly. */
+    @Test fun tenBitHevc_playsOrExplains() {
+        val canDecode = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.any { codec ->
+            !codec.isEncoder && MimeTypes.VIDEO_H265 in codec.supportedTypes &&
+                codec.getCapabilitiesForType(MimeTypes.VIDEO_H265).profileLevels.any { it.profile == CodecProfileLevel.HEVCProfileMain10 }
+        }
+        Log.i("SkyGradeTest", "10-bit HEVC decoder available: $canDecode")
+        vm { it.open(addToGallery("flight_dlog_4k.mp4")) }
+        waitUntil("clip settled") { vm { !it.state.value.loading } }
+        find(By.textContains("10-bit"))
+        shot(if (canDecode) "8_10bit_playing" else "8_10bit_unsupported_here")
+        if (canDecode) assertNull(vm { it.state.value.error })
+        else find(By.text("This phone can't decode this clip"))
+    }
+
     @Test fun filesImport_opensClip() {
         addToGallery("portrait.mp4")
         find(By.text("Browse files")).click()
         find(By.textContains("portrait")).click()
+        // On a slow emulator the tap can count as a long press, which asks for a confirmation.
+        device.wait(Until.findObject(By.text("Select")), 3_000)?.click()
         waitUntil("clip open") { vm { it.state.value.run { uri != null && !loading && error == null } } }
         find(By.textContains("portrait"))
     }
@@ -168,7 +188,7 @@ class PlaybackTest {
     }
 
     @Test fun rotatingThePhone_keepsPlaying_andHidesControls() {
-        openAndWait(addToGallery("flight_dlog_4k.mp4"))
+        openAndWait(addToGallery("flight_4k_8bit.mp4"))
         vm { it.player.seekTo(2_000) }
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         waitUntil("landscape") { device.displayWidth > device.displayHeight }
@@ -184,7 +204,7 @@ class PlaybackTest {
     }
 
     @Test fun leavingTheApp_pauses_andComesBack() {
-        openAndWait(addToGallery("flight_dlog_4k.mp4"))
+        openAndWait(addToGallery("flight_4k_8bit.mp4"))
         vm { it.player.play() }
         device.pressHome()
         Thread.sleep(1500)
