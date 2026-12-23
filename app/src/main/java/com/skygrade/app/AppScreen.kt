@@ -159,11 +159,15 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState) {
 
 @Composable
 private fun VideoSurface(vm: PlayerViewModel, modifier: Modifier) {
-    AndroidView(
-        factory = { SurfaceView(it).also(vm.player::setVideoSurfaceView) },
-        modifier = modifier,
-        onRelease = vm.player::clearVideoSurfaceView,
-    )
+    // A new player needs a new surface.
+    val player = vm.player
+    key(player) {
+        AndroidView(
+            factory = { SurfaceView(it).also(player::setVideoSurfaceView) },
+            modifier = modifier,
+            onRelease = player::clearVideoSurfaceView,
+        )
+    }
 }
 
 private val barInsets
