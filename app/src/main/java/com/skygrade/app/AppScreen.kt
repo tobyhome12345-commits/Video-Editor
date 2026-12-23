@@ -181,7 +181,16 @@ private fun VideoSurface(vm: PlayerViewModel, modifier: Modifier) {
     val player = vm.player
     key(player) {
         AndroidView(
-            factory = { SurfaceView(it).also(player::setVideoSurfaceView) },
+            factory = { context ->
+                SurfaceView(context).also { view ->
+                    player.setVideoSurfaceView(view)
+                    // Android only creates the surface the next time the whole window is laid out. If the player was
+                    // replaced while paused, nothing else on screen changes, so ask for that here or it stays black.
+                    view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                        if (!view.holder.surface.isValid) view.post { view.rootView.requestLayout() }
+                    }
+                }
+            },
             modifier = modifier,
             onRelease = player::clearVideoSurfaceView,
         )
