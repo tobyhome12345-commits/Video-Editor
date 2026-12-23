@@ -1,7 +1,9 @@
 package com.skygrade.app.grade
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.opengl.GLES30
+import android.util.Half
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.Size
 import androidx.media3.effect.BaseGlShaderProgram
@@ -63,15 +65,22 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         check("draw")
     }
 
+    @SuppressLint("HalfFloat") // The buffer really does hold half floats.
     private fun upload(lut: CubeLut) {
         if (lutTexture == 0) {
             val ids = IntArray(1)
             GLES30.glGenTextures(1, ids, 0)
             lutTexture = ids[0]
         }
-        val data = ByteBuffer.allocateDirect(lut.size * lut.size * lut.size * 4 * Float.SIZE_BYTES)
-            .order(ByteOrder.nativeOrder()).asFloatBuffer()
-        for (i in lut.rgb.indices step 3) data.put(lut.rgb, i, 3).put(1f)
+        // Half floats keep LUT values exact enough for 10-bit video. Converting here instead of letting
+        // the driver do it from full floats matters: some drivers get that wrong and draw black.
+        val data = ByteBuffer.allocateDirect(lut.size * lut.size * lut.size * 4 * Short.SIZE_BYTES)
+            .order(ByteOrder.nativeOrder()).asShortBuffer()
+        val one = Half.toHalf(1f)
+        for (i in lut.rgb.indices) {
+            data.put(Half.toHalf(lut.rgb[i]))
+            if (i % 3 == 2) data.put(one)
+        }
         data.rewind()
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
@@ -80,9 +89,8 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, axis, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-        // Half floats keep LUT values exact enough for 10-bit video.
         GLES30.glTexImage3D(GLES30.GL_TEXTURE_3D, 0, GLES30.GL_RGBA16F, lut.size, lut.size, lut.size, 0,
-            GLES30.GL_RGBA, GLES30.GL_FLOAT, data)
+            GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, data)
         check("LUT upload")
         uploaded = lut
     }

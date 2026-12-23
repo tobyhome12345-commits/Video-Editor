@@ -64,8 +64,6 @@ class LutTest : DeviceTest() {
         context.contentResolver.openOutputStream(download)!!.use { it.write(bytes) }
 
         openAndWait(addToGallery("flight_4k_8bit.mp4"))
-        Thread.sleep(1000)
-        val original = picture()
         find(By.text("Import a LUT")).click()
         find(By.textContains("SkyGrade-Starter")).click()
         device.wait(Until.findObject(By.text("Select")), 3_000)?.click()
@@ -76,6 +74,9 @@ class LutTest : DeviceTest() {
 
         // The clip is paused, so this also proves a still frame updates live.
         val half = picture()
+        setSplit(1f)
+        val original = picture()
+        setSplit(0.5f)
         assertTrue("left side stays original", difference(original, half, 0.02f, 0.46f) < 1.5)
         assertTrue("right side is graded", difference(original, half, 0.54f, 0.98f) > 15)
 

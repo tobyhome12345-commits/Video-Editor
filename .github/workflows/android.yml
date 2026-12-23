@@ -24,7 +24,7 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
       - name: Build and run unit tests
-        run: ./gradlew --stacktrace testReleaseUnitTest assembleRelease assembleReleaseAndroidTest -PbuildNumber=${{ github.run_number }}
+        run: ./gradlew --stacktrace testReleaseUnitTest lintRelease assembleRelease assembleReleaseAndroidTest -PbuildNumber=${{ github.run_number }}
       - name: Check the app has no internet permission
         run: |
           perms=$("$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/aapt2" dump permissions app/build/outputs/apk/release/app-release.apk)
@@ -40,10 +40,6 @@ jobs:
 
   device-test:
     needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1]
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -63,11 +59,11 @@ jobs:
           profile: pixel_7_pro
           cores: 4
           ram-size: 6144M
-          emulator-options: -no-window -gpu ${{ matrix.shard == 0 && 'swiftshader_indirect' || 'swangle_indirect' }} -noaudio -no-boot-anim -camera-back none
-          script: bash tools/device_test.sh apks results ${{ matrix.shard }} 2
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tools/device_test.sh apks results ${{ github.event_name == 'workflow_dispatch' && 'all' || 'core' }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "device-test-results-${{ matrix.shard }}", path: results }
+        with: { name: device-test-results, path: results }
 
   # Keeps the newest screenshots and test log in one prerelease, so they're easy to open.
   test-report:
@@ -79,7 +75,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
-        with: { pattern: device-test-results-*, path: results }
+        with: { name: device-test-results, path: results }
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -91,7 +87,6 @@ jobs:
 
   publish:
     needs: [build, device-test]
-    if: false # temporary, while probing the emulator GPU
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
