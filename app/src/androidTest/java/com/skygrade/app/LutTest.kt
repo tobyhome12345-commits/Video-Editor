@@ -54,6 +54,10 @@ class LutTest : DeviceTest() {
 
     private fun assertLutIsExactOnScreen(before: Bitmap, after: Bitmap, lut: CubeLut) {
         val error = lutError(before, after, lut)
+        if (error >= 3.0) {
+            save("FAILED_original", before)
+            save("FAILED_graded", after)
+        }
         assertTrue("on-screen colours are off by $error of 255", error < 3.0)
     }
 
@@ -103,6 +107,32 @@ class LutTest : DeviceTest() {
         assertTrue("back to the original", difference(original, picture(), 0.02f, 0.98f) < 1.5)
     }
 
+    @Test fun zProbe() {
+        importAll(lutFile(17, "Sunset 17.cube"), lutFile(65, "Ocean 65.cube"))
+        val uri = addToGallery("flight_4k_8bit.mp4")
+        val bad = mutableListOf<String>()
+        repeat(7) { n ->
+            scenario.close()
+            scenario = ActivityScenario.launch(MainActivity::class.java)
+            waitUntil("library") { vm { it.luts.value.library.size } == 2 }
+            vm { v -> v.selectLut(v.luts.value.library.first { it.size == 65 }) }
+            openAndWait(uri)
+            setSplit(1f)
+            val original = picture()
+            setSplit(0f)
+            vm { v -> v.selectLut(v.luts.value.library.first { it.size == 17 }) }
+            Thread.sleep(3000)
+            val after = picture()
+            val error = lutError(original, after, testLut(17))
+            setSplit(1f)
+            val again = picture()
+            val text = "rep $n error=$error originalMoved=${difference(original, again, 0.02f, 0.98f)} againError=${lutError(again, after, testLut(17))} pos=${vm { it.player.currentPosition }}"
+            android.util.Log.i("PROBE", text)
+            if (error >= 3) { bad += text; save("FAILED_${n}_a", original); save("FAILED_${n}_b", after); save("FAILED_${n}_c", again) }
+        }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
     @Test fun allThreeSizes_areExactOnScreen_andSavedForNextTime() {
         importAll(lutFile(17, "Sunset 17.cube"), lutFile(33, "Forest 33.cube"), lutFile(65, "Ocean 65.cube"))
         openAndWait(addToGallery("flight_4k_8bit.mp4"))
@@ -150,7 +180,7 @@ class LutTest : DeviceTest() {
         assertTrue(difference(original, picture(), 0.02f, 0.98f) > 15)
 
         // If the video pipeline breaks, the app quietly starts again from the same spot with the same look.
-        vm { it.scrubTo(2_000); it.endScrub() }
+        vm { it.pause(); it.scrubTo(2_000); it.endScrub() }
         val broken = vm { it.player }
         vm { it.player.createMessage { _, _ -> throw IllegalStateException("Test glitch") }.send() }
         waitUntil("restarts itself") { vm { it.player !== broken && it.player.playbackState == Player.STATE_READY && !it.state.value.loading } }

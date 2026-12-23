@@ -59,6 +59,11 @@ abstract class DeviceTest {
         device.takeScreenshot(File(dir, "$name.png"))
     }
 
+    protected fun save(name: String, picture: Bitmap) {
+        val dir = File(context.getExternalFilesDir(null), "shots").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     protected fun <T> vm(block: (PlayerViewModel) -> T): T {
         var out: T? = null
         scenario.onActivity { out = block(it.viewModel) }
