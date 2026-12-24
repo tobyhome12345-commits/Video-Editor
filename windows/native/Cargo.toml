@@ -1,0 +1,23 @@
+[package]
+name = "skygrade-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# The same stabiliser as the Android app.
+skygrade-stab = { path = "../../native" }
+# Android builds always carry the lens list inside. Other systems have to ask for it.
+gyroflow-core = { git = "https://github.com/gyroflow/gyroflow", rev = "0534e6aa909246e1d36069886085db9811af0dc9", features = ["bundle-lens-profiles"] }
+jni = "0.22"
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+strip = true
+# A bug in here must reach Kotlin as an error, not close the app.
+panic = "unwind"

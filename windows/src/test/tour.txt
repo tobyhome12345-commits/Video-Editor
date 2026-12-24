@@ -1,0 +1,152 @@
+# What Tour.kt does with the app, from the windows folder. Below 1 is a part of the window, and negative counts from the far side.
+size 1280 820
+wait 1000
+shot 01-home
+click 0.55 -171           # keyboard shortcuts
+wait 700
+shot 02-shortcuts
+key ESCAPE
+wait 400
+win key CONTROL O         # Windows' own file window
+win wait 2500
+win shot 03-file-window
+win paste ../app/src/androidTest/assets/portrait.mp4
+win wait 300
+win key ENTER
+win expect name=portrait.mp4
+win expect loading=false
+win wait 1500
+win shot 04-upright
+drop ../app/src/androidTest/assets/flight_dlog_4k.mp4
+expect name=flight_dlog_4k.mp4
+expect loading=false
+expect 3840 × 2160
+expect 10-bit
+click 384 -77             # another tool and back
+click 143 -77
+key SPACE
+expect playing=false
+drop ../luts
+expect luts=4
+expect lut=SkyGrade
+click 384 -77
+click 143 -77
+wait 3000                 # the first before/after sweep
+shot 05-luts
+state
+key SPACE
+expect playing=true
+key SPACE
+expect playing=false
+key HOME
+expect at=0
+key RIGHT
+expect at=33
+key RIGHT
+expect at=66
+key LEFT
+expect at=33
+key LEFT
+expect at=0
+move 0.5 -28              # scroll on the time bar
+wheel 3
+expect at=100
+move 0.66 -77             # scroll on a slider
+wheel 7
+expect exposure=0.7
+shot 06-scroll
+double 0.66 -77
+expect exposure=0.0
+click 224 -77             # type a number
+wait 300
+click 224 -77
+wait 300
+type 25
+shot 07-typing
+key ENTER
+expect contrast=0.25
+key CONTROL Z
+expect contrast=0.0
+key CONTROL Y
+expect contrast=0.25
+key B
+expect split=1.0
+key B
+expect split=0.5
+drag 0.5 0.26 0.7 0.26    # the before/after line
+wait 500
+shot 08-line
+key I
+expect trim=Trim(start=100, end=5972)
+move 0.5 -28
+wheel 5
+wait 300
+key LEFT
+wait 1500
+key END
+expect at=59
+key CONTROL Z
+expect trim=null
+right 0.5 0.4
+wait 700
+shot 09-menu
+key ESCAPE
+wait 300
+click 64 -125             # the LUT library
+wait 1500
+shot 10-library
+key ESCAPE
+wait 900
+key F
+expect full=true
+key SPACE
+expect playing=true
+move 0.5 0.5
+wait 4500
+shot 11-full-screen
+key ESCAPE
+expect full=false
+size 1280 820
+open ../app/src/androidTest/assets/gopro_hero6.mp4
+expect found=true
+expect loading=false
+wait 500
+click 760 44              # stabilise
+expect choosingLens=true
+wait 2500
+shot 12-lens
+click 0.4 0.4
+expect choosingLens=false
+expect busy=false
+expect needsLens=false
+wait 1500
+shot 13-steady
+click 1127 44
+wait 1200
+shot 14-advanced
+key ESCAPE
+wait 900
+key SPACE
+key HOME
+wait 700
+key RIGHT
+key CONTROL E
+wait 1500
+shot 15-exporting
+export
+expect gopro_hero6_SkyGrade.mp4
+wait 1500
+shot 16-exported
+file there build/tour/exports/gopro_hero6_SkyGrade.mp4
+key ESCAPE
+wait 500
+expect null split
+open ../app/src/androidTest/assets/broken.mp4
+expect This file can't be read as a video
+wait 600
+shot 17-broken
+open ../app/src/androidTest/assets/portrait.mp4
+expect loading=false
+size 560 940
+wait 1500
+shot 18-tall

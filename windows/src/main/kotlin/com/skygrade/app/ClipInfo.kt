@@ -1,0 +1,75 @@
+package com.skygrade.app
+
+import com.skygrade.app.engine.GpuException
+import com.skygrade.app.engine.MediaException
+import com.skygrade.app.engine.NotEnoughSpaceException
+import com.skygrade.app.engine.VideoInfo
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** Something the user can read and act on, plus a short code that helps with bug reports. */
+data class ClipError(val title: String, val detail: String, val code: String, val canRetry: Boolean = false)
+
+fun formatTime(ms: Long): String {
+    val s = ms.coerceAtLeast(0) / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(Locale.ROOT, s / 3600, s / 60 % 60, s % 60)
+    else "%d:%02d".format(Locale.ROOT, s / 60, s % 60)
+}
+
+/** With tenths, for finding the exact spot to trim. */
+fun formatTimeExact(ms: Long): String = "${formatTime(ms)}.${ms.coerceAtLeast(0) / 100 % 10}"
+
+/** Measured frame rates wobble a little, so snap to the real camera rate when one is close. */
+fun formatFps(fps: Float): String? {
+    if (fps <= 0) return null
+    val rates = listOf("23.98" to 23.976f, "24" to 24f, "25" to 25f, "29.97" to 29.97f, "30" to 30f, "47.95" to 47.952f,
+        "48" to 48f, "50" to 50f, "59.94" to 59.94f, "60" to 60f, "119.88" to 119.88f, "120" to 120f)
+    val (name, rate) = rates.minBy { abs(it.second - fps) }
+    return "${if (abs(rate - fps) < rate * 0.004f) name else fps.roundToInt().toString()} fps"
+}
+
+private fun VideoInfo?.inBrackets() = this?.summary()?.let { " ($it)" } ?: ""
+
+fun describePlaybackError(error: Throwable, info: VideoInfo?): ClipError {
+    val clip = info.inBrackets()
+    if (error is GpuException) return ClipError(
+        "The graphics couldn't process this clip",
+        "The colour engine failed on this format$clip. Try again, or try a different clip.", error.message.orEmpty().take(120), canRetry = true)
+    val code = (error as? MediaException)?.code ?: error.javaClass.simpleName
+    return when ((error as? MediaException)?.kind) {
+        MediaException.Kind.Missing -> ClipError(
+            "Couldn't open this file",
+            "It may have been moved or deleted, or it's only in the cloud. Download it to this PC first, then open it again.", code, canRetry = true)
+        MediaException.Kind.NotAVideo -> ClipError(
+            "This file can't be read as a video",
+            "It's either damaged or in a file type this app doesn't support. MP4 and MOV clips in H.264 or HEVC work best.", code)
+        MediaException.Kind.NoVideoTrack -> ClipError(
+            "No video found in this file",
+            "This file has no video that the app can read. Try an MP4 or MOV clip in H.264 or HEVC.", code)
+        MediaException.Kind.Unsupported -> ClipError(
+            "This PC can't decode this clip",
+            "The video format$clip isn't supported. Try a clip in H.264 or HEVC.", code, canRetry = true)
+        MediaException.Kind.Broken -> ClipError(
+            "Playback was interrupted",
+            "The video decoder stopped$clip. The clip may be damaged. Try again, or try a different clip.", code, canRetry = true)
+        else -> ClipError("Something went wrong with this clip", "Try again, or pick a different clip.", code, canRetry = true)
+    }
+}
+
+fun describeExportError(error: Throwable, info: VideoInfo?): ClipError {
+    if (error is NotEnoughSpaceException) return ClipError(
+        "Not enough space",
+        "This video needs about ${"%.1f".format(Locale.ROOT, error.neededBytes / 1e9)} GB free. Delete a few things, or trim the clip shorter.",
+        "NOT_ENOUGH_SPACE", canRetry = true)
+    val code = (error as? MediaException)?.code ?: error.message?.take(120) ?: error.javaClass.simpleName
+    return when ((error as? MediaException)?.kind) {
+        MediaException.Kind.Encoder -> ClipError(
+            "This PC can't save this size",
+            "No video encoder could keep this clip's full size${info.inBrackets()}. Nothing was saved, because it would have lost quality.", code, canRetry = true)
+        MediaException.Kind.Missing -> ClipError("The original video has gone", "It may have been moved or deleted. Pick the clip again.", code)
+        else -> ClipError(
+            "The export didn't finish",
+            "Your original video is safe, and no broken copy was left behind. Close other video apps and try again.", code, canRetry = true)
+    }
+}
