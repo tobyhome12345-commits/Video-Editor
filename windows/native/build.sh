@@ -25,7 +25,9 @@ if [ "${OS:-}" = Windows_NT ] && [ ! -s "$out/av_libglesv2.dll" ]; then
   part=$(mktemp -d)
   curl -sSfL --retry 3 -o "$part/angle.zip" "https://api.nuget.org/v3-flatcontainer/avalonia.angle.windows.natives/$version/avalonia.angle.windows.natives.$version.nupkg"
   sha256sum -c <<< "76d67901097e9173d155efc4c2b7d2c8e3122f2c2e0415028eb0c88478a386f9  $part/angle.zip"
-  unzip -qoj "$part/angle.zip" runtimes/win-x64/native/av_libglesv2.dll -d "$out"
+  # GitHub's Windows PCs have no unzip.
+  python3 -c 'import sys,zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.stdin.buffer).read("runtimes/win-x64/native/av_libglesv2.dll"))' < "$part/angle.zip" > "$part/angle.dll"
+  mv "$part/angle.dll" "$out/av_libglesv2.dll"
   rm -r "$part"
 fi
 ls -l "$out"

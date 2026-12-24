@@ -26,7 +26,8 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: rust
         with:
           path: |
             ~/.cargo/registry
@@ -36,18 +37,28 @@ jobs:
           restore-keys: windows-native-
       - name: Build the stabiliser and fetch ANGLE
         run: bash windows/native/build.sh
+      # Right away, because this takes ten minutes, and a test that fails later would throw it away.
+      - uses: actions/cache/save@v4
+        if: steps.rust.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            windows/native/target
+          key: ${{ steps.rust.outputs.cache-primary-key }}
       - name: Fetch the gyro test clip
         run: bash tools/get_gyro_clip.sh
       - name: Build the app
+        id: app
         run: cd windows && ../gradlew -p . --console=plain --stacktrace testClasses createDistributable -PbuildNumber=${{ github.run_number }}
       - name: Test the engine
         run: cd windows && ../gradlew -p . --console=plain test -PbuildNumber=${{ github.run_number }}
       - name: Pretend to have a normal monitor
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         shell: pwsh
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Use the app like a person would
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         timeout-minutes: 8
         run: cd windows && ../gradlew -p . --console=plain tour -Ptour=src/test/tour.txt -PbuildNumber=${{ github.run_number }}
       - name: Make Setup.exe
