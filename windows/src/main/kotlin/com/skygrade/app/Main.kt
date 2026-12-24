@@ -190,6 +190,7 @@ internal fun ApplicationScope.MainWindow(model: AppModel) {
 
 /** Windows' own file window. */
 private fun pickFiles(owner: Frame, title: String, folder: File, pattern: String, many: Boolean): List<File> {
+    Windows.pickFiles(owner, title, folder, pattern, many)?.let { return it }
     val dialog = FileDialog(owner, title, FileDialog.LOAD)
     dialog.directory = folder.absolutePath
     dialog.file = pattern

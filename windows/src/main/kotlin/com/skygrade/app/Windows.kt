@@ -1,14 +1,17 @@
 package com.skygrade.app
 
 import com.sun.jna.Library
+import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.Platform
 import com.sun.jna.Pointer
 import com.sun.jna.ptr.IntByReference
 import java.awt.Desktop
 import java.awt.Taskbar
+import java.awt.Toolkit
 import java.awt.Window
 import java.io.File
+import kotlin.concurrent.thread
 
 /** The few things that only Windows itself can do. All of them are extras, so none of them can stop the app. */
 @Suppress("FunctionName")
@@ -16,6 +19,9 @@ object Windows {
     private interface User32 : Library { fun SystemParametersInfoW(action: Int, param: Int, value: IntByReference, change: Int): Boolean }
     private interface Kernel32 : Library { fun SetThreadExecutionState(flags: Int): Int }
     private interface Dwm : Library { fun DwmSetWindowAttribute(window: Pointer, attribute: Int, value: IntByReference, size: Int): Int }
+
+    private interface ComDlg32 : Library { fun GetOpenFileNameW(request: Pointer): Boolean; fun CommDlgExtendedError(): Int }
+    private interface Ole32 : Library { fun CoInitializeEx(reserved: Pointer?, kind: Int): Int; fun CoUninitialize() }
 
     private inline fun <T> attempt(otherwise: T, work: () -> T): T =
         if (!Platform.isWindows()) otherwise else try { work() } catch (_: Exception) { otherwise } catch (_: LinkageError) { otherwise }
@@ -54,6 +60,50 @@ object Windows {
 
     /** Flashes the taskbar button if the user is busy with something else. */
     fun attention(window: Window) = attempt(Unit) { if (!window.isActive) Taskbar.getTaskbar().requestWindowUserAttention(window) }
+
+    /** Windows' own file window. Java's looks like the one from Windows XP. Null means that it didn't work, and empty that nothing was chosen. */
+    fun pickFiles(owner: Window, title: String, folder: File, pattern: String, many: Boolean): List<File>? = attempt(null) {
+        val dialogs = Native.load("comdlg32", ComDlg32::class.java)
+        val ole = Native.load("ole32", Ole32::class.java)
+        val handle = Native.getWindowPointer(owner)
+        fun text(value: String) = Memory((value.length + 1) * 2L).also { it.setWideString(0, value) }
+        // Pairs of a name and a pattern, each ending in a zero, with one more zero at the end.
+        val filter = (if ("cube" in pattern) "LUTs" else "Videos") + "\u0000$pattern\u0000All files\u0000*.*\u0000\u0000"
+        val types = Memory(filter.length * 2L).also { it.write(0, filter.toCharArray(), 0, filter.length) }
+        val names = Memory(65536L * 2).also { it.clear() }
+        val start = text(folder.absolutePath); val heading = text(title)
+        // OPENFILENAMEW, as it is on 64-bit Windows.
+        val request = Memory(152).also {
+            it.clear()
+            it.setInt(0, 152); it.setPointer(8, handle); it.setPointer(24, types); it.setInt(44, 1)
+            it.setPointer(48, names); it.setInt(56, 65536); it.setPointer(80, start); it.setPointer(88, heading)
+            // Explorer style, only files that exist, no "read only" box, and leave the current folder alone.
+            it.setInt(96, 0x80000 or 0x1000 or 0x800 or 0x4 or 0x8 or (if (many) 0x200 else 0))
+        }
+        var chosen: List<File>? = null
+        // On a thread of its own, so the app behind it keeps drawing.
+        val loop = Toolkit.getDefaultToolkit().systemEventQueue.createSecondaryLoop()
+        thread(name = "File window") {
+            try {
+                val ready = ole.CoInitializeEx(null, 2) >= 0
+                try {
+                    if (dialogs.GetOpenFileNameW(request)) {
+                        // One full path, or a folder and then names.
+                        val parts = String(names.getCharArray(0, 65536)).substringBefore("\u0000\u0000").split('\u0000')
+                        chosen = if (parts.size == 1) listOf(File(parts[0])) else parts.drop(1).map { File(parts[0], it) }
+                    } else if (dialogs.CommDlgExtendedError() == 0) chosen = emptyList()
+                } finally { if (ready) ole.CoUninitialize() }
+            } catch (e: Throwable) {
+                Log.w("No file window", e)
+            } finally {
+                // It has to be running before it can end.
+                java.awt.EventQueue.invokeLater { loop.exit() }
+            }
+        }
+        loop.enter()
+        java.lang.ref.Reference.reachabilityFence(listOf(types, names, start, heading, request))
+        chosen
+    }
 
     fun open(file: File) { runCatching { Desktop.getDesktop().open(file) }.onFailure { Log.w("Couldn't open $file", it) } }
 

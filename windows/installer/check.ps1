@@ -15,15 +15,29 @@ if (!(Test-Path $link)) { throw 'The Start menu shortcut is missing' }
 
 $clip = Resolve-Path "$root/../app/src/androidTest/assets/flight_dlog_4k.mp4"
 $before = (Get-FileHash $clip).Hash
-$app = Start-Process "$place/SkyGrade.exe" -ArgumentList "`"$clip`"" -PassThru
+# The tests before this wrote to the same log.
+$log = "$env:LOCALAPPDATA/SkyGrade/Data/log.txt"
+Remove-Item $log -ErrorAction SilentlyContinue
+$env:JPACKAGE_DEBUG = 'true'
+$app = Start-Process "$place/SkyGrade.exe" -ArgumentList "`"$clip`"" -PassThru -RedirectStandardOutput "$root/build/out.txt" -RedirectStandardError "$root/build/err.txt"
 Start-Sleep 20
 $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
 $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
 [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
 $picture.Save("$pictures/installed.png")
-$log = "$env:LOCALAPPDATA/SkyGrade/Data/log.txt"
 if (Test-Path $log) { Get-Content $log }
-if ($app.HasExited) { throw "The app closed by itself with $($app.ExitCode)" }
+if ($app.HasExited) {
+    Get-Content "$root/build/out.txt", "$root/build/err.txt"
+    Get-Content "$place/app/SkyGrade.cfg" | Select-String -NotMatch 'classpath'
+    Get-ChildItem "$place/app/resources" | Format-Table Name, Length
+    # The same with a normal Java, which says more.
+    $options = Get-Content "$place/app/SkyGrade.cfg" | Where-Object { $_ -like 'java-options=*' } | ForEach-Object { $_.Substring(13).Replace('$APPDIR', "$place/app") }
+    $java = Start-Process "$env:JAVA_HOME/bin/java.exe" -ArgumentList ($options + '-cp', "$place/app/*", 'com.skygrade.app.MainKt', "$clip") -PassThru -RedirectStandardOutput "$root/build/out.txt" -RedirectStandardError "$root/build/err.txt"
+    Start-Sleep 10
+    "With a normal Java: closed $($java.HasExited) $($java.ExitCode)"
+    Get-Content "$root/build/out.txt", "$root/build/err.txt"
+    throw "The app closed by itself with $($app.ExitCode)"
+}
 if (!(Test-Path $log) -or !(Select-String -Path $log -Pattern 'Graphics:' -Quiet)) { throw "The installed app didn't play the clip" }
 if (Select-String -Path $log -Pattern ' E ' -CaseSensitive -Quiet) { throw 'The installed app had a problem' }
 Get-Process SkyGrade | Stop-Process -Force
