@@ -62,12 +62,14 @@ object Windows {
 
     /** The window's style and place from before full screen. */
     private var normal: Pair<Int, IntArray>? = null
+    private var wasMaximised = false
 
     /** Covers the whole monitor that the window is on, without a title bar. False if Windows didn't let it. */
     fun fullScreen(window: Window): Boolean = attempt(false) {
         val handle = Native.getWindowPointer(window)
         // A maximised window can't be moved.
-        if (user.IsZoomed(handle)) user.ShowWindow(handle, 9)
+        wasMaximised = user.IsZoomed(handle)
+        if (wasMaximised) user.ShowWindow(handle, 9)
         val area = Memory(16)
         val info = Memory(40).also { it.clear(); it.setInt(0, 40) }
         if (!user.GetWindowRect(handle, area) || !user.GetMonitorInfoW(user.MonitorFromWindow(handle, 2), info)) return@attempt false
@@ -83,6 +85,8 @@ object Windows {
         val handle = Native.getWindowPointer(window)
         user.SetWindowLongW(handle, -16, style)
         place(handle, area)
+        if (wasMaximised) user.ShowWindow(handle, 3)
+        true
     }
 
     /** Also tells the window that its frame changed. */

@@ -219,15 +219,15 @@ fun ShortcutsDialog(onClose: () -> Unit) = AlertDialog(
     title = { Text("Keyboard and mouse") },
     text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            for ((keys, what) in shortcuts) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            for ((keys, what) in shortcuts) Row(Modifier.fillMaxWidth().padding(vertical = 2.5.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(150.dp)) {
                     Text(keys, Modifier.background(Color.White.copy(alpha = 0.1f), RoundedCornerShape(6.dp)).padding(horizontal = 9.dp, vertical = 3.dp),
                         color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
                 Text(what, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
             }
-            Spacer(Modifier.height(14.dp))
-            for ((how, what) in mouse) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            Spacer(Modifier.height(10.dp))
+            for ((how, what) in mouse) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                 Text(how, Modifier.width(150.dp).padding(end = 8.dp), color = Amber, fontSize = 13.sp, lineHeight = 18.sp)
                 Text(what, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 18.sp)
             }

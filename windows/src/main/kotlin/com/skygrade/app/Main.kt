@@ -89,7 +89,6 @@ internal fun ApplicationScope.MainWindow(model: AppModel) {
         if (full) {
             Windows.leaveFullScreen(frame)
             full = false
-            if (before == WindowPlacement.Maximized) window.placement = before
         } else if (window.placement == WindowPlacement.Fullscreen) window.placement = before
         else {
             before = window.placement
