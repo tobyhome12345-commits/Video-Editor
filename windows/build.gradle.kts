@@ -137,7 +137,8 @@ tasks.register<JavaExec>("tour") {
 
 compose.desktop.application {
     mainClass = "com.skygrade.app.MainKt"
-    jvmArgs += forNatives + "-Djava.library.path=\$APPDIR${File.separator}resources" + "-Xmx1g"
+    // With "/", because the packager reads a "\\r" as a new line.
+    jvmArgs += forNatives + "-Djava.library.path=\$APPDIR/resources" + "-Xmx1g"
     nativeDistributions {
         appResourcesRootDir = layout.buildDirectory.dir("natives")
         // The smallest Java that runs everything in here.

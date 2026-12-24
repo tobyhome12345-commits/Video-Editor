@@ -29,13 +29,6 @@ if (Test-Path $log) { Get-Content $log }
 if ($app.HasExited) {
     Get-Content "$root/build/out.txt", "$root/build/err.txt"
     Get-Content "$place/app/SkyGrade.cfg" | Select-String -NotMatch 'classpath'
-    Get-ChildItem "$place/app/resources" | Format-Table Name, Length
-    # The same with a normal Java, which says more.
-    $options = Get-Content "$place/app/SkyGrade.cfg" | Where-Object { $_ -like 'java-options=*' } | ForEach-Object { $_.Substring(13).Replace('$APPDIR', "$place/app") }
-    $java = Start-Process "$env:JAVA_HOME/bin/java.exe" -ArgumentList ($options + '-cp', "$place/app/*", 'com.skygrade.app.MainKt', "$clip") -PassThru -RedirectStandardOutput "$root/build/out.txt" -RedirectStandardError "$root/build/err.txt"
-    Start-Sleep 10
-    "With a normal Java: closed $($java.HasExited) $($java.ExitCode)"
-    Get-Content "$root/build/out.txt", "$root/build/err.txt"
     throw "The app closed by itself with $($app.ExitCode)"
 }
 if (!(Test-Path $log) -or !(Select-String -Path $log -Pattern 'Graphics:' -Quiet)) { throw "The installed app didn't play the clip" }
