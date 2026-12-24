@@ -4,7 +4,8 @@ name: Android
 on:
   push:
     branches: [main, "claude/**"]
-    paths-ignore: ["**.md"]
+    # The Windows app has a workflow of its own.
+    paths-ignore: ["**.md", "windows/**", ".github/workflows/windows.yml"]
   workflow_dispatch:
 
 permissions:
