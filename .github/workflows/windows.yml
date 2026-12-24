@@ -108,6 +108,6 @@ jobs:
 
           It works fully offline and never changes your original videos.
           NOTES
-          sha256sum SkyGrade-Setup.exe | sed 's/^/\nSHA-256: `/; s/ .*/`/' >> notes.md
+          sha256sum SkyGrade-Setup.exe | sed 's/ .*//; s/.*/\nSHA-256: `&`/' >> notes.md
           # Not "latest": that link belongs to the Android app.
           gh release create "$TAG" SkyGrade-Setup.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --title "SkyGrade for Windows ${TAG#windows-v}" --notes-file notes.md
