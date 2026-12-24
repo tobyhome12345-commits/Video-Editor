@@ -99,6 +99,7 @@ key ESCAPE
 wait 900
 key F
 expect full=true
+expect covers=true
 key SPACE
 expect playing=true
 move 0.5 0.5
@@ -106,6 +107,7 @@ wait 4500
 shot 11-full-screen
 key ESCAPE
 expect full=false
+win expect covers=false
 size 1280 820
 open ../app/src/androidTest/assets/gopro_hero6.mp4
 expect found=true

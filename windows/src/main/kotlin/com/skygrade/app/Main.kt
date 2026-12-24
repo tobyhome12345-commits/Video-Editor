@@ -154,9 +154,9 @@ internal fun ApplicationScope.MainWindow(model: AppModel) {
         state = window, title = "SkyGrade", icon = painterResource(Res.drawable.app_icon),
         onPreviewKeyEvent = ::shortcut,
         onKeyEvent = {
-            // Dialogs get Esc first.
+            // Dialogs get Esc first. The window keeps the first version of this, so it can't use fullScreen.
             if (it.type != KeyEventType.KeyDown || it.key != Key.Escape || Typing.now) false
-            else if (Esc.press()) true else if (fullScreen) { toggleFullScreen(); true } else false
+            else if (Esc.press()) true else if (window.placement == WindowPlacement.Fullscreen) { toggleFullScreen(); true } else false
         },
     ) {
         frame = this.window
