@@ -38,6 +38,8 @@ fun main(args: Array<String>) {
                 val line = line.removePrefix("win ")
                 val p = line.split(" ")
                 when (p[0]) {
+                    "maximise" -> java.awt.EventQueue.invokeAndWait { (window() as java.awt.Frame).extendedState = java.awt.Frame.MAXIMIZED_BOTH }
+                    "restore" -> java.awt.EventQueue.invokeAndWait { (window() as java.awt.Frame).extendedState = java.awt.Frame.NORMAL }
                     "front" -> java.awt.EventQueue.invokeAndWait { window().toFront(); window().requestFocus() }
                     "wait" -> Thread.sleep(p[1].toLong())
                     "open" -> { model.open(File(line.removePrefix("open ")).canonicalFile) }
@@ -73,7 +75,7 @@ fun main(args: Array<String>) {
                         val until = System.nanoTime() + 8_000_000_000
                         var all: String
                         do {
-                            all = "${model.state.value} ${model.adjust.value} trim=${model.trim.value} lut=${model.luts.value.active?.name} luts=${model.luts.value.library.size} ${model.stab.value} ${model.export.value} split=${model.split.value} at=${model.position.value} full=${(window() as androidx.compose.ui.awt.ComposeWindow).placement == androidx.compose.ui.window.WindowPlacement.Fullscreen} covers=${window().size == Toolkit.getDefaultToolkit().screenSize}"
+                            all = "${model.state.value} ${model.adjust.value} trim=${model.trim.value} lut=${model.luts.value.active?.name} luts=${model.luts.value.library.size} ${model.stab.value} ${model.export.value} split=${model.split.value} at=${model.position.value} full=${if (windows) window().insets.top == 0 && window().size == Toolkit.getDefaultToolkit().screenSize else (window() as androidx.compose.ui.awt.ComposeWindow).placement == androidx.compose.ui.window.WindowPlacement.Fullscreen} big=${window().let { it as java.awt.Frame }.extendedState == java.awt.Frame.MAXIMIZED_BOTH} covers=${window().size == Toolkit.getDefaultToolkit().screenSize}"
                             if (what !in all) Thread.sleep(60)
                         } while (what !in all && System.nanoTime() < until)
                         println(if (what in all) "OK   $what" else "BAD  $what\n     ${all.substringAfter("Adjustments")}").also { if (what !in all) bad = true }

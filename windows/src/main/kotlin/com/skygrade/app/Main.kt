@@ -81,17 +81,27 @@ internal fun ApplicationScope.MainWindow(model: AppModel) {
     )
     // What to go back to after full screen.
     var before by remember { mutableStateOf(window.placement) }
-    val fullScreen = window.placement == WindowPlacement.Fullscreen
+    // Compose's own full screen keeps the title bar on Windows.
+    var full by remember { mutableStateOf(false) }
+    val fullScreen = full || window.placement == WindowPlacement.Fullscreen
+    lateinit var frame: Frame
     fun toggleFullScreen() {
-        if (window.placement == WindowPlacement.Fullscreen) window.placement = before
-        else { before = window.placement; window.placement = WindowPlacement.Fullscreen }
+        if (full) {
+            Windows.leaveFullScreen(frame)
+            full = false
+            if (before == WindowPlacement.Maximized) window.placement = before
+        } else if (window.placement == WindowPlacement.Fullscreen) window.placement = before
+        else {
+            before = window.placement
+            if (Windows.fullScreen(frame)) full = true else window.placement = WindowPlacement.Fullscreen
+        }
     }
     var shortcuts by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
 
     fun quit() {
-        window.placement.let { saved["window.big"] = (if (it == WindowPlacement.Fullscreen) before else it) == WindowPlacement.Maximized }
-        if (window.placement == WindowPlacement.Floating) {
+        window.placement.let { saved["window.big"] = (if (full || it == WindowPlacement.Fullscreen) before else it) == WindowPlacement.Maximized }
+        if (window.placement == WindowPlacement.Floating && !full) {
             saved["window.width"] = window.size.width.value
             saved["window.height"] = window.size.height.value
         }
@@ -99,7 +109,6 @@ internal fun ApplicationScope.MainWindow(model: AppModel) {
         exitApplication()
     }
 
-    lateinit var frame: Frame
     fun pickVideo(videos: Boolean) {
         val folder = if (videos) AppFolders.videos else saved["folder.video"]?.let(::File)?.takeIf { it.isDirectory } ?: AppFolders.videos
         pickFiles(frame, "Choose a video", folder, "*.mp4;*.mov;*.m4v;*.mkv;*.avi;*.webm;*.mts;*.m2ts", many = false).firstOrNull()?.let {
@@ -156,7 +165,7 @@ internal fun ApplicationScope.MainWindow(model: AppModel) {
         onKeyEvent = {
             // Dialogs get Esc first. The window keeps the first version of this, so it can't use fullScreen.
             if (it.type != KeyEventType.KeyDown || it.key != Key.Escape || Typing.now) false
-            else if (Esc.press()) true else if (window.placement == WindowPlacement.Fullscreen) { toggleFullScreen(); true } else false
+            else if (Esc.press()) true else if (full || window.placement == WindowPlacement.Fullscreen) { toggleFullScreen(); true } else false
         },
     ) {
         frame = this.window

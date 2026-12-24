@@ -2,7 +2,7 @@
 size 1280 820
 wait 1000
 shot 01-home
-click 0.55 -171           # keyboard shortcuts
+key F1
 wait 700
 shot 02-shortcuts
 key ESCAPE
@@ -108,6 +108,15 @@ shot 11-full-screen
 key ESCAPE
 expect full=false
 win expect covers=false
+win maximise              # and from a maximised window
+win wait 500
+win key F
+win expect full=true
+win key F
+win expect full=false
+win expect big=true
+win restore
+wait 300
 size 1280 820
 open ../app/src/androidTest/assets/gopro_hero6.mp4
 expect found=true

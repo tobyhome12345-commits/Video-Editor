@@ -16,7 +16,17 @@ import kotlin.concurrent.thread
 /** The few things that only Windows itself can do. All of them are extras, so none of them can stop the app. */
 @Suppress("FunctionName")
 object Windows {
-    private interface User32 : Library { fun SystemParametersInfoW(action: Int, param: Int, value: IntByReference, change: Int): Boolean }
+    private interface User32 : Library {
+        fun SystemParametersInfoW(action: Int, param: Int, value: IntByReference, change: Int): Boolean
+        fun GetWindowLongW(window: Pointer, index: Int): Int
+        fun SetWindowLongW(window: Pointer, index: Int, value: Int): Int
+        fun GetWindowRect(window: Pointer, area: Pointer): Boolean
+        fun SetWindowPos(window: Pointer, after: Pointer?, x: Int, y: Int, width: Int, height: Int, flags: Int): Boolean
+        fun ShowWindow(window: Pointer, how: Int): Boolean
+        fun IsZoomed(window: Pointer): Boolean
+        fun MonitorFromWindow(window: Pointer, otherwise: Int): Pointer
+        fun GetMonitorInfoW(monitor: Pointer, info: Pointer): Boolean
+    }
     private interface Kernel32 : Library { fun SetThreadExecutionState(flags: Int): Int }
     private interface Dwm : Library { fun DwmSetWindowAttribute(window: Pointer, attribute: Int, value: IntByReference, size: Int): Int }
 
@@ -49,6 +59,35 @@ object Windows {
         dwm.DwmSetWindowAttribute(handle, 20, IntByReference(1), 4)
         dwm.DwmSetWindowAttribute(handle, 35, IntByReference(0x0B0908), 4) // Ink, with blue first
     }
+
+    /** The window's style and place from before full screen. */
+    private var normal: Pair<Int, IntArray>? = null
+
+    /** Covers the whole monitor that the window is on, without a title bar. False if Windows didn't let it. */
+    fun fullScreen(window: Window): Boolean = attempt(false) {
+        val handle = Native.getWindowPointer(window)
+        // A maximised window can't be moved.
+        if (user.IsZoomed(handle)) user.ShowWindow(handle, 9)
+        val area = Memory(16)
+        val info = Memory(40).also { it.clear(); it.setInt(0, 40) }
+        if (!user.GetWindowRect(handle, area) || !user.GetMonitorInfoW(user.MonitorFromWindow(handle, 2), info)) return@attempt false
+        val style = user.GetWindowLongW(handle, -16)
+        normal = style to area.getIntArray(0, 4)
+        user.SetWindowLongW(handle, -16, style and (0x00C00000 or 0x00040000).inv()) // No title bar, no edges
+        place(handle, info.getIntArray(4, 4))
+    }
+
+    fun leaveFullScreen(window: Window) = attempt(false) {
+        val (style, area) = normal ?: return@attempt false
+        normal = null
+        val handle = Native.getWindowPointer(window)
+        user.SetWindowLongW(handle, -16, style)
+        place(handle, area)
+    }
+
+    /** Also tells the window that its frame changed. */
+    private fun place(handle: Pointer, area: IntArray) =
+        user.SetWindowPos(handle, null, area[0], area[1], area[2] - area[0], area[3] - area[1], 0x20 or 0x4 or 0x200)
 
     /** Shows an export on the taskbar button. Null takes it away again. */
     fun taskbar(window: Window, progress: Float?) = attempt(Unit) {

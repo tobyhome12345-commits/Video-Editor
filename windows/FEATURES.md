@@ -15,8 +15,8 @@ A tick means that it's built. The last column says how it was checked:
 | [x] | 4K and 10-bit HEVC, H.264, and more formats than the phone | robot, test |
 | [x] | Upright clips stay upright | robot, test |
 | [x] | Play, pause, replay, time bar with exact frames | robot, test |
-| [x] | Sound in time with the picture | no: the test PC has no speakers |
-| [x] | HDR clips play, with LUTs and sliders off and a message | no HDR test clip |
+| [x] | Sound in time with the picture | not while playing, because the test PC has no speakers. Sound in exports: test |
+| [x] | HDR clips play, with LUTs and sliders off and a message | test for export, by eye for the message |
 | [x] | Clear messages for broken files, files without video, and missing files | robot, test |
 | [x] | Tries again by itself when the graphics fail, then uses the processor | by eye |
 
@@ -76,3 +76,13 @@ A tick means that it's built. The last column says how it was checked:
 
 - Vibrations, and anything about turning the phone or its system bars: a PC has none of these.
 - Exporting in the background after closing the app. The app asks before closing instead.
+
+## Not tested on a real PC yet
+
+GitHub's Windows PCs have no graphics card and no speakers. So these are built, but nobody has seen them work yet:
+
+- Decoding and drawing on a real graphics card. The processor does both in the tests.
+- Exporting with NVIDIA, Intel or AMD. If one of them fails, the app tries the processor.
+- Sound through speakers.
+- Windows 11 Home itself. The test PC runs Windows Server 2025, which is built on Windows 11.
+- Gyro data from an Avata 2, and a real D-Log M flight. The gyro clip is from a GoPro, and the D-Log M clip was made for testing.
