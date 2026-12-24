@@ -61,7 +61,17 @@ class ClipExporter(private val source: File, private val info: VideoInfo, privat
         look.strict = true
         look.split = 0f
         try {
-            val encoder = run(part, startUs, endUs, lengthMs, bitrate, onProgress)
+            val encoder = try {
+                run(part, startUs, endUs, lengthMs, bitrate, onProgress, onCard = true)
+            } catch (e: Exception) {
+                if (e !is MediaException && e !is GpuException) throw e
+                // Drivers can give up halfway. The processor is slower, but it always gets there.
+                if (stopped) throw e
+                Log.w("Trying again on the processor", e)
+                part.delete()
+                failure.set(null)
+                run(part, startUs, endUs, lengthMs, bitrate, onProgress, onCard = false)
+            }
             if (stopped) throw CancellationException()
             if (!part.renameTo(target)) throw IOException("Couldn't name the finished video")
             val saved = ClipReader(target, false).use { it.info }
@@ -73,15 +83,15 @@ class ClipExporter(private val source: File, private val info: VideoInfo, privat
         }
     }
 
-    private fun run(part: File, startUs: Long, endUs: Long, lengthMs: Long, bitrate: Long, onProgress: (Float) -> Unit): String {
+    private fun run(part: File, startUs: Long, endUs: Long, lengthMs: Long, bitrate: Long, onProgress: (Float) -> Unit, onCard: Boolean): String {
         val decoded = ArrayBlockingQueue<Work>(3)
         val graded = ArrayBlockingQueue<Work>(3)
-        val writer = Writer(part, startUs, endUs, bitrate)
+        val writer = Writer(part, startUs, endUs, bitrate, onCard)
         fun guarded(name: String, work: () -> Unit) = thread(name = "SkyGrade export $name", isDaemon = true) {
             try { work() } catch (e: Throwable) { failure.compareAndSet(null, e) }
         }
         val decoding = guarded("decoder") {
-            ClipReader.open(source, hardware = true).use { reader ->
+            ClipReader.open(source, hardware = onCard).use { reader ->
                 reader.seek(startUs)
                 while (!halted) {
                     val frame = reader.next { it >= startUs - 1000 }
@@ -92,7 +102,7 @@ class ClipExporter(private val source: File, private val info: VideoInfo, privat
             }
         }
         val grading = guarded("graphics") {
-            GpuContext().use {
+            GpuContext(preferSoftware = !onCard).use {
                 Painter(info).use { painter ->
                     while (true) {
                         val work = take(decoded) ?: break
@@ -167,7 +177,7 @@ class ClipExporter(private val source: File, private val info: VideoInfo, privat
     private class Choice(val name: String, val tenBit: Boolean, val pixels: Int, vararg val settings: Pair<String, String>)
 
     /** Graphics cards first, because they're many times faster. The last one always works, on any processor. */
-    private fun choices(): List<Choice> {
+    private fun choices(onCard: Boolean): List<Choice> {
         val p010 = AV_PIX_FMT_P010LE; val nv12 = AV_PIX_FMT_NV12
         val nvidia = arrayOf("preset" to "p5", "tune" to "hq", "rc" to "vbr")
         val hevc10 = listOf(
@@ -190,11 +200,11 @@ class ClipExporter(private val source: File, private val info: VideoInfo, privat
         )
         // The same codec as the clip where that makes sense, like on the phone.
         val all = if (info.tenBit || info.hdr) hevc10 else if (info.codec == AV_CODEC_ID_H264) h264 + hevc8 else hevc8 + h264
-        return if (System.getProperty("skygrade.software") == "true") all.filter { it.name.startsWith("lib") } else all
+        return if (!onCard || System.getProperty("skygrade.software") == "true") all.filter { it.name.startsWith("lib") } else all
     }
 
     /** Encodes, and puts pictures and sound together in one file. */
-    private inner class Writer(file: File, private val startUs: Long, private val endUs: Long, private val bitrate: Long) : AutoCloseable {
+    private inner class Writer(file: File, private val startUs: Long, private val endUs: Long, private val bitrate: Long, onCard: Boolean) : AutoCloseable {
         private val format = AVFormatContext(null)
         private val codec: AVCodecContext
         private val choice: Choice
@@ -210,7 +220,7 @@ class ClipExporter(private val source: File, private val info: VideoInfo, privat
         init {
             avformat_alloc_output_context2(format, null, "mp4", file.path)
             var opened: Pair<Choice, AVCodecContext>? = null
-            for (choice in choices()) {
+            for (choice in choices(onCard)) {
                 val codec = avcodec_find_encoder_by_name(choice.name) ?: continue
                 val context = open(codec, choice) ?: continue
                 opened = choice to context

@@ -150,6 +150,8 @@ class AppModel(data: File = AppFolders.data) : ClipPlayer.Events {
     private var restarts = 0
     /** Set when the graphics card failed, so the processor takes over. */
     private var software = false
+    /** The same for decoding, which can fail by itself. */
+    private var decodeOnCard = true
     private var info: VideoInfo? = null
     private var scrubbing = false
 
@@ -232,7 +234,7 @@ class AppModel(data: File = AppFolders.data) : ClipPlayer.Events {
     fun clearPoster() { _poster.value = null }
 
     private fun start(file: File, us: Long, play: Boolean) {
-        player = ClipPlayer(file, grade, this, us, play, software).also {
+        player = ClipPlayer(file, grade, this, us, play, software, decodeOnCard && !software).also {
             it.stopAtUs = stopAt()
             if (viewWidth > 0) it.setView(viewWidth, viewHeight)
         }
@@ -720,6 +722,12 @@ class AppModel(data: File = AppFolders.data) : ClipPlayer.Events {
             if (error is GpuException && restarts++ < 3) {
                 // Something broke inside the graphics driver rather than with the clip. The last try is without it.
                 if (restarts == 3) software = true
+                restart()
+                return@launch
+            }
+            if (error !is GpuException && player.decodesOnCard && decodeOnCard) {
+                Log.i("Decoding on the processor from now on")
+                decodeOnCard = false
                 restart()
                 return@launch
             }

@@ -22,7 +22,8 @@ class Picture(val image: Image, val width: Int, val height: Int)
  *
  * [Events] can come from any thread.
  */
-class ClipPlayer(private val file: File, private val grade: GradeSettings, private val events: Events, startUs: Long, play: Boolean, private val software: Boolean = false) : AutoCloseable {
+class ClipPlayer(private val file: File, private val grade: GradeSettings, private val events: Events, startUs: Long, play: Boolean, private val software: Boolean = false,
+    private val decodeOnCard: Boolean = !software) : AutoCloseable {
 
     interface Events {
         fun onInfo(player: ClipPlayer, info: VideoInfo, graphics: String)
@@ -70,6 +71,7 @@ class ClipPlayer(private val file: File, private val grade: GradeSettings, priva
         private set
     @Volatile var shown = 0
         private set
+    /** Also still true after something went wrong. */
     val decodesOnCard get() = reader?.onGraphicsCard == true
     @Volatile private var reader: ClipReader? = null
 
@@ -188,7 +190,7 @@ class ClipPlayer(private val file: File, private val grade: GradeSettings, priva
 
     private fun decode() {
         try {
-            ClipReader.open(file, hardware = !software).use { reader ->
+            ClipReader.open(file, hardware = decodeOnCard).use { reader ->
                 this.reader = reader
                 info = reader.info
                 lock.withLock { changed.signalAll() }
@@ -244,8 +246,6 @@ class ClipPlayer(private val file: File, private val grade: GradeSettings, priva
             if (!closed) events.onError(this, e)
         } catch (e: LinkageError) {
             if (!closed) events.onError(this, MediaException(MediaException.Kind.Broken, "FFMPEG", e))
-        } finally {
-            reader = null
         }
     }
 

@@ -219,4 +219,45 @@ class EngineTest {
         assertTrue(library.list().isEmpty())
         assertTrue(AppFolders.videos.path.isNotEmpty())
     }
+
+    /** How long the sound is, and how often it swings from low to high in a second. Faint ringing at the cut doesn't count. */
+    private fun sound(file: File, from: Long = 0): Pair<Float, Float> = SoundReader(file).use { reader ->
+        reader.seek(from)
+        var samples = 0; var crossings = 0; var last = 0
+        while (true) {
+            val (_, data) = reader.next() ?: break
+            for (i in data.indices step 4) {
+                val value = (data[i].toInt() and 255) or (data[i + 1].toInt() shl 8)
+                if (value > 500 && last < 0) crossings++
+                if (abs(value) > 500) last = value
+                samples++
+            }
+        }
+        samples / 48000f to crossings / (samples / 48000f)
+    }
+
+    @Test fun sound_survives_an_export() {
+        val clip = File("src/test/resources/pcm.mov")
+        assertEquals(440f, sound(clip).second, 5f)
+        // This kind of sound can't go into an MP4 as it is.
+        val (saved, info) = export(clip, Trim(500, 1500), GradeSettings())
+        assertTrue(info.hasAudio)
+        val (length, tone) = sound(saved.file)
+        println("$length seconds at $tone Hz")
+        assertEquals(1f, length, 0.08f); assertEquals(440f, tone, 8f)
+        // And this kind is copied.
+        val (copied, _) = export(File("src/test/resources/hlg.mp4"), Trim(500, 1500), GradeSettings())
+        assertEquals(1f, sound(copied.file).first, 0.08f)
+    }
+
+    @Test fun hdr_stays_hdr_and_untouched() {
+        val clip = File("src/test/resources/hlg.mp4")
+        val look = GradeSettings().also { it.lut = testLut(17); it.adjustments = Adjustments(exposure = 2f) }
+        val (saved, info) = export(clip, null, look)
+        println(info)
+        assertEquals(Transfer.Hlg, info.transfer); assertEquals(ColorMatrix.Bt2020, info.matrix); assertTrue(saved.tenBit)
+        val plain = frames(clip, GradeSettings(), listOf(0))[0]
+        assertEquals(0f, difference(plain, frames(clip, look, listOf(0))[0]))
+        difference(plain, frames(saved.file, GradeSettings(), listOf(0))[0]).let { println("Differs by $it"); assertTrue(it < 12f) }
+    }
 }
