@@ -4,6 +4,8 @@ Colour grading for D-Log drone footage, right on the phone and fully offline. Ko
 
 **[Download the latest APK](https://github.com/tobyhome12345-commits/Video-Editor/releases/latest/download/SkyGrade.apk)**
 
+**Windows:** the same app for a PC is in [`windows/`](windows/README.md). [Download SkyGrade-Setup.exe](https://github.com/tobyhome12345-commits/Video-Editor/releases/download/windows-v1.0.8/SkyGrade-Setup.exe).
+
 - [x] Step 1: import a video and play it
 - [x] Step 2: LUT library and before/after preview
 - [x] Step 3: LUT strength, exposure, contrast and saturation
