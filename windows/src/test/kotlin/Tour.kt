@@ -19,7 +19,8 @@ import kotlin.system.exitProcess
  */
 fun main(args: Array<String>) {
     val model = AppModel()
-    val shots = File(args[1]).also { it.mkdirs() }
+    // Windows' file window changes the folder that short paths start from.
+    val shots = File(args[1]).absoluteFile.also { it.mkdirs() }
     thread(name = "Tour") {
         var bad = false
         try {
@@ -39,8 +40,8 @@ fun main(args: Array<String>) {
                 when (p[0]) {
                     "front" -> java.awt.EventQueue.invokeAndWait { window().toFront(); window().requestFocus() }
                     "wait" -> Thread.sleep(p[1].toLong())
-                    "open" -> { model.open(File(line.removePrefix("open "))) }
-                    "luts" -> model.importLuts(File(line.removePrefix("luts ")).listFiles()!!.sorted())
+                    "open" -> { model.open(File(line.removePrefix("open ")).canonicalFile) }
+                    "luts" -> model.importLuts(File(line.removePrefix("luts ")).canonicalFile.listFiles()!!.sorted())
                     "size" -> { window().setSize(p[1].toInt(), p[2].toInt()); window().setLocation(0, 0); Thread.sleep(600) }
                     "move" -> robot.mouseMove(x(p[1]), y(p[2]))
                     "click", "right", "double" -> {
@@ -77,14 +78,14 @@ fun main(args: Array<String>) {
                         } while (what !in all && System.nanoTime() < until)
                         println(if (what in all) "OK   $what" else "BAD  $what\n     ${all.substringAfter("Adjustments")}").also { if (what !in all) bad = true }
                     }
-                    "file" -> File(line.substringAfter(" ").substringAfter(" ")).let { f -> check(f.exists() == (p[1] == "there")) { "$f isn't ${p[1]}" }; println("OK   $line") }
+                    "file" -> File(line.substringAfter(" ").substringAfter(" ")).canonicalFile.let { f -> check(f.exists() == (p[1] == "there")) { "$f isn't ${p[1]}" }; println("OK   $line") }
                     "paste" -> {
-                        Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(File(line.removePrefix("paste ")).absolutePath), null)
+                        Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(File(line.removePrefix("paste ")).canonicalPath), null)
                         robot.keyPress(KeyEvent.VK_CONTROL); robot.keyPress(KeyEvent.VK_V); robot.keyRelease(KeyEvent.VK_V); robot.keyRelease(KeyEvent.VK_CONTROL)
                     }
                     // Drags files out of another window, like out of a folder.
                     "drop" -> {
-                        val files = p.drop(1).map { File(it).absoluteFile }.flatMap { if (it.isDirectory) it.listFiles()!!.toList() else listOf(it) }
+                        val files = p.drop(1).map { File(it).canonicalFile }.flatMap { if (it.isDirectory) it.listFiles()!!.toList() else listOf(it) }
                         lateinit var folder: javax.swing.JFrame
                         java.awt.EventQueue.invokeAndWait {
                             val label = javax.swing.JLabel("files", javax.swing.SwingConstants.CENTER)

@@ -65,7 +65,7 @@ fun main(args: Array<String>) {
     System.setProperty("apple.awt.application.name", "SkyGrade")
     val model = AppModel()
     // "Open with" in Windows hands over the video like this.
-    args.firstOrNull()?.let(::File)?.takeIf { it.isFile }?.let(model::open)
+    args.firstOrNull()?.let { File(it).absoluteFile }?.takeIf { it.isFile }?.let(model::open)
     application(exitProcessOnExit = true) { MainWindow(model) }
 }
 

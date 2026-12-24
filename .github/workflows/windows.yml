@@ -70,6 +70,11 @@ jobs:
       - name: Install it, use it and uninstall it
         shell: pwsh
         run: windows/installer/check.ps1
+      # Small copies, for whoever can only read the log.
+      - name: Pictures as text
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        shell: pwsh
+        run: windows/installer/pictures.ps1
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
