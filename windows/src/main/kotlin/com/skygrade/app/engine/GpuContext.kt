@@ -49,7 +49,7 @@ class GpuContext(preferSoftware: Boolean = false) : AutoCloseable {
     init {
         var made: Triple<Pointer, Pointer, Pointer>? = null
         for (kind in if (preferSoftware || FORCE_SOFTWARE) listOf(SOFTWARE) else listOf(HARDWARE, SOFTWARE)) {
-            made = runCatching { start(kind) }.onFailure { Log.w("No graphics with $kind", it) }.getOrNull()
+            made = runCatching { start(kind) }.onFailure { Log.w("No graphics on the ${if (kind === SOFTWARE) "processor" else "graphics card"}", it) }.getOrNull()
             if (made != null) break
         }
         val (d, c, s) = made ?: throw GpuException("This PC has no working graphics")

@@ -67,7 +67,9 @@ compose.resources { packageOfResClass = "com.skygrade.app.res" }
 val ffmpegNatives: Configuration by configurations.creating { isTransitive = false }
 val nativesFolder = layout.buildDirectory.dir("natives/" + if (linux) "linux-x64" else "windows-x64")
 val collectNatives by tasks.registering(Copy::class) {
-    // native/build.sh puts its own two files in the same folder.
+    // The stabiliser and ANGLE, from native/build.sh.
+    val built = file("native/built/" + if (linux) "linux-x64" else "windows-x64")
+    from(built)
     from({ ffmpegNatives.map(::zipTree) }) {
         include("**/*.dll", "**/*.so", "**/*.so.*")
         exclude("**/*avfilter*", "**/*avdevice*")
@@ -75,6 +77,8 @@ val collectNatives by tasks.registering(Copy::class) {
         includeEmptyDirs = false
     }
     into(nativesFolder)
+    // Without these the app would open, but not play anything.
+    if (!linux) doFirst { for (name in listOf("skygrade_desktop.dll", "av_libglesv2.dll")) check(File(built, name).length() > 0) { "$name is missing. Run native/build.sh first." } }
 }
 val forNatives = listOf(
     "-Dorg.bytedeco.javacpp.pathsFirst=true", "-Dorg.bytedeco.javacpp.cacheLibraries=false",

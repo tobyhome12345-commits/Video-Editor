@@ -16,3 +16,4 @@ app/src/androidTest/assets/gopro_hero6.mp4
 __pycache__/
 # The Windows app's Rust build
 windows/native/target/
+windows/native/built/

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Builds the stabiliser and fetches ANGLE, into build/natives. Works in Git Bash on Windows, which needs Rust.
+# Builds the stabiliser and fetches ANGLE, into native/built. Works in Git Bash on Windows, which needs Rust.
 # On Linux it only builds the stabiliser, for development.
 set -euo pipefail
 cd "$(dirname "$0")"
-if [ "${OS:-}" = Windows_NT ]; then out=../build/natives/windows-x64 library=skygrade_desktop.dll; else out=../build/natives/linux-x64 library=libskygrade_desktop.so; fi
+if [ "${OS:-}" = Windows_NT ]; then out=built/windows-x64 library=skygrade_desktop.dll; else out=built/linux-x64 library=libskygrade_desktop.so; fi
 mkdir -p "$out"
 
 # Gyroflow's build looks for its lens list inside its own source folder, and always takes the newest one.
