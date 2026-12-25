@@ -217,6 +217,31 @@ class GradeEffectTest {
         for (y in 0 until rows) for (x in 0 until w) assertArrayEquals("crop, x=$x, y=$y", input(x, y + bar), out[y * w + x])
     }
 
+    @Test fun vignetteDarkensTheCorners_andFitsWhatACropKeeps() {
+        rowStep = 1
+        settings.split = 0f
+        // Wide, and upright like a phone.
+        for ((w, h) in listOf(320 to 180, 90 to 160)) for (amount in listOf(0.3f, 0.75f, 1f)) {
+            settings.adjustments = Adjustments(vignette = amount)
+            val out = draw(w, h, h)
+            for (y in 0 until h) for (x in 0 until w) for (c in 0..2)
+                assertEquals("$w x $h, $amount, x=$x, y=$y", input(x, y)[c] * vignetteAt(x, y, w, h, amount), out[y * w + x][c].toFloat(), 4f)
+            assertArrayEquals("the middle stays as it was", input(w / 2, h / 2), out[h / 2 * w + w / 2])
+            if (amount == 1f) for (corner in listOf(0, w - 1, (h - 1) * w, h * w - 1)) assertArrayEquals(intArrayOf(0, 0, 0), out[corner])
+        }
+        // The preview shows a crop with black bars, and the export cuts them off. The vignette has to be the same in both.
+        val w = 320
+        val h = 360
+        val rows = BarSize.Cinema.rows(w, h)
+        settings.adjustments = Adjustments(vignette = 0.75f)
+        settings.bars = BarMove(FilmBars(BarStyle.Crop, BarSize.Cinema))
+        val preview = draw(w, h, h)
+        settings.crop = true
+        val export = draw(w, h, rows)
+        for (y in 0 until rows) for (x in 0 until w) for (c in 0..2)
+            assertEquals("crop, x=$x, y=$y", preview[(y + (h - rows) / 2) * w + x][c].toFloat(), export[y * w + x][c].toFloat(), 5f)
+    }
+
     @Test fun hdrClipsAreLeftAlone() {
         settings.lut = testLut(17)
         settings.adjustments = Adjustments(exposure = 1f, saturation = 1f)

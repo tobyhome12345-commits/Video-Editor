@@ -123,9 +123,21 @@ private fun mixed(c: DoubleArray, mix: ColourMix, pale: Double): DoubleArray {
     return DoubleArray(3) { maxOf(grey + (rgb[it] - grey) * fits, 0.0).pow(1 / 2.2) }
 }
 
+/** How much light the vignette leaves at a pixel, when film bars cover [covered] of the height. */
+fun vignetteAt(x: Int, y: Int, width: Int, height: Int, amount: Float, covered: Float = 0f): Float {
+    fun smooth(from: Double, to: Double, v: Double) = ((v - from) / (to - from)).coerceIn(0.0, 1.0).let { it * it * (3 - 2 * it) }
+    val tall = height * (1.0 - covered)
+    val circle = smooth(0.5, 1.0, amount.toDouble())
+    val short = minOf(width.toDouble(), tall)
+    val across = ((x + 0.5) / width - 0.5) * 2 * (1 + (width / short - 1) * circle)
+    val down = ((y + 0.5) / height - 0.5) * 2 / (1.0 - covered) * (1 + (tall / short - 1) * circle)
+    val dark = smooth(0.55 + 0.15 * circle, 1.7 - 0.68 * circle, hypot(across, down))
+    return (1 - minOf(amount * 1.35, 1.0) * dark).toFloat()
+}
+
 /**
  * The whole grade on the CPU: less exposure, warmth, highlights and shadows, LUT, strength, more exposure, contrast, saturation,
- * single colours. [lutOn] is for a color that already went through a LUT.
+ * single colours. The vignette is in [vignetteAt]. [lutOn] is for a color that already went through a LUT.
  * [film] is 0 for D-Log M, 1 for Samsung Log and 2 for normal video.
  */
 fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments, film: Int = 0,

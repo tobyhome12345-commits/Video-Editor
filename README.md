@@ -13,6 +13,7 @@ Colour grading for drone footage and phone videos, right on the phone and fully 
 - [x] Step 5: built-in stabilisation with Gyroflow
 - [x] Animations
 - [x] Sliders for single colours
+- [x] Vignette
 - [x] Film bars, and cropping to a film's shape
 - [x] D-Log drone footage, S24 Ultra Log or normal video, each with its own tools
 
@@ -22,13 +23,15 @@ Colour grading for drone footage and phone videos, right on the phone and fully 
 
 ## What did you film this with?
 
-The app asks this after you pick a clip (`grade/Film.kt`). The sliders work differently for each answer, and that's all in the shader in `grade/GradeEffect.kt`, where 0 is D-Log M. The Windows app uses the same shader and always leaves it at 0. It has its own `Adjustments.kt`, without warmth, highlights and shadows.
+The app asks this after you pick a clip (`grade/Film.kt`). The sliders work differently for each answer, and that's all in the shader in `grade/GradeEffect.kt`, where 0 is D-Log M. The Windows app uses the same shader and always leaves it at 0. It has its own `Adjustments.kt`, without warmth, highlights, shadows and the vignette.
 
 - **D-Log drone footage** has everything: three LUTs made for the Avata 2 (`tools/make_vibrant_luts.py`), the sliders and stabilising.
 - **S24 Ultra Log** comes with four LUTs, made by `tools/make_s24_luts.py` from the curve and colours in [Samsung's white paper](https://developer.samsung.com/mobile/samsung-log-video.html). No stabilising.
 - **Normal video** only has the sliders (without LUT strength) and trim.
 
 All three have sliders for seven single colours (`grade/ColourMix.kt`), which come after everything else and work in Oklab. They start gently, and are tuned to turn a faint sunset golden and for orange and teal.
+
+All three have a vignette. The first half of the slider darkens the corners, and the second half closes in to a round view. It fits what's between the film bars.
 
 All three have film bars (`grade/FilmBars.kt`), which the same shader draws on top. The Crop style really makes the saved video wider, in whole blocks of 8 pixels, and the preview shows it with black bars. Clips that are taller than wide get bars as if they were 16:9.
 

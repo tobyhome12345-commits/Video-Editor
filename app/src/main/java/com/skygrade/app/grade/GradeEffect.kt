@@ -75,7 +75,7 @@ class GradeSettings {
  *
  * Steadying the picture comes first, in the same pass, so it's only ever resampled once.
  * Then the order is less exposure, warmth, highlights and shadows, LUT, LUT strength, more exposure, contrast, saturation,
- * and single colours.
+ * single colours, and the vignette.
  * Film bars go on top of all that.
  */
 class GradeEffect(private val settings: GradeSettings) : GlEffect {
@@ -146,6 +146,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         GLES30.glUniform3f(program.at("uTone"), adjust.warmth, adjust.highlights, adjust.shadows)
         GLES30.glUniform1f(program.at("uMixing"), if (adjust.mix.active) 1f else 0f)
         if (adjust.mix.active) GLES30.glUniform3fv(program.at("uMix"), Hue.entries.size, adjust.mix.forShader(), 0)
+        GLES30.glUniform1f(program.at("uVignette"), adjust.vignette)
         val bars = settings.bars
         val cut = bars.cut(width, height)
         GLES30.glUniform1f(program.at("uCut"), if (crops(bars)) cut else 0f)
@@ -319,6 +320,8 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             uniform vec3 uTone; // warmth, highlights, shadows
             uniform float uMixing; // 1 when any single colour changes
             uniform vec3 uMix[7]; // for each one: how many degrees it turns, richness, brightness
+            uniform float uVignette; // 0 is off, 1 is a round view
+            uniform highp float uCut; // the same one as in VERTEX
             uniform vec2 uBars; // how much of the height the film bars cover, and their style
             in vec2 vPosition;
             out vec4 outColor;
@@ -484,6 +487,21 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                 return mix(color, texture(lut, (p * (size - 1.0) + 0.5) / size).rgb, uAdjust.x);
             }
 
+            // Dark corners, like an old lens. The first half of the slider gets darker in the shape of the frame, and the
+            // second half closes in to a circle with nothing around it, like looking through the eye of a bird.
+            vec3 vignette(vec3 c, float amount) {
+                // Only the part between the film bars counts, so the corners stay in sight.
+                float tall = max(1.0 - uCut - uBars.x, 0.01);
+                vec2 at = (vPosition - 0.5) * 2.0 / vec2(1.0, tall);
+                vec2 size = vec2(textureSize(uFrame, 0)) * vec2(1.0, tall);
+                float circle = smoothstep(0.5, 1.0, amount);
+                float far = length(at * mix(vec2(1.0), size / min(size.x, size.y), circle));
+                float keep = 1.0 - min(amount * 1.35, 1.0) * smoothstep(mix(0.55, 0.7, circle), mix(1.7, 1.02, circle), far);
+                // A touch of noise, far too little to see, or a smooth sky would get rings.
+                float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+                return clamp(c * keep + noise / 255.0 * min(8.0 * keep * (1.0 - keep), 1.0), 0.0, 1.0);
+            }
+
             // 1 black, 2 white, 3 soft, 4 glass, 5 a crop that's only shown.
             vec3 filmBars(vec3 c) {
                 float bar = uBars.x * 0.5;
@@ -511,6 +529,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                     if (uAdjust.z != 0.0) color = contrast(color, uAdjust.z);
                     if (uAdjust.w != 0.0) color = clamp(saturate(color, uAdjust.w), 0.0, 1.0);
                     if (uMixing != 0.0) color = mixColours(clamp(color, 0.0, 1.0));
+                    if (uVignette > 0.0) color = vignette(color, uVignette);
                 }
                 if (uBars.x > 0.0) color = filmBars(color); // on the "before" side too
                 outColor = vec4(color, frame.a);

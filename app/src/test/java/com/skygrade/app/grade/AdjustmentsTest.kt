@@ -11,6 +11,7 @@ class AdjustmentsTest {
         assertEquals("\u22121.3", Tool.Exposure.text(-1.3f))
         assertEquals("0", Tool.Contrast.text(-0.001f))
         assertEquals("\u221225", Tool.Saturation.text(-0.25f))
+        assertEquals("75", Tool.Vignette.text(0.75f))
     }
 
     @Test fun snapsToNoChange_butSmallStepsStillWork() {

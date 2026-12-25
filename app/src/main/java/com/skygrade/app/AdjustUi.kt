@@ -51,7 +51,7 @@ import com.skygrade.app.grade.Trim
 /** Everything there is to change, in groups that fit the screen without scrolling. The bigger the [weight], the wider its tab. */
 private enum class Tab(val label: String, val weight: Float, val tools: List<Tool> = emptyList()) {
     Luts("LUTs", 1f),
-    Light("Light", 1f, listOf(Tool.Exposure, Tool.Contrast, Tool.Highlights, Tool.Shadows)),
+    Light("Light", 1f, listOf(Tool.Exposure, Tool.Contrast, Tool.Highlights, Tool.Shadows, Tool.Vignette)),
     Colour("Colour", 1.15f, listOf(Tool.Strength, Tool.Saturation, Tool.Warmth)),
     OneColour("One colour", 1.6f),
     Bars("Bars", 0.95f),
@@ -294,10 +294,10 @@ private fun ToolButton(item: Item, selected: Boolean, modifier: Modifier, onClic
 private fun ToolSlider(tool: Tool, name: String, value: Float, onChange: (Float) -> Unit, onAdjusting: (Boolean) -> Unit) {
     val reset = rememberSmoothReset(value, onChange)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        // Strength fills from the left. The others fill from the middle, where nothing changes.
+        // Strength and vignette fill from the left. The others fill from the middle, where nothing changes.
         ValueSlider(
             name, value, tool.min..tool.max, tool.default, tool.text(value), tool::snap, reset, Modifier.weight(1f),
-            fillFrom = if (tool == Tool.Strength) 0f else tool.default, marked = tool != Tool.Strength, onChange, onAdjusting,
+            fillFrom = if (tool.oneWay) 0f else tool.default, marked = !tool.oneWay, onChange, onAdjusting,
         )
         // Always takes up its space, so the slider doesn't jump under your finger.
         ResetButton(value != tool.default, "Reset ${name.lowercase()}") { reset.run(tool.default) }

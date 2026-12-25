@@ -16,7 +16,13 @@ enum class Tool(val label: String, val min: Float, val max: Float, val default: 
     /** Below zero is cooler, so bluer. */
     Warmth("Warmth", -1f, 1f, 0f, 0.01f),
     Highlights("Highlights", -1f, 1f, 0f, 0.01f),
-    Shadows("Shadows", -1f, 1f, 0f, 0.01f);
+    Shadows("Shadows", -1f, 1f, 0f, 0.01f),
+
+    /** Dark corners, which close in to a round view at the end. */
+    Vignette("Vignette", 0f, 1f, 0f, 0.01f);
+
+    /** Whether it only goes one way from the left end, instead of both ways from the middle. */
+    val oneWay get() = min == 0f
 
     /** Rounds to a tidy number, and makes it easy to land exactly on "no change". */
     fun snap(value: Float): Float {
@@ -29,6 +35,7 @@ enum class Tool(val label: String, val min: Float, val max: Float, val default: 
         val sign = if (n > 0) "+" else if (n < 0) "\u2212" else ""
         return when (this) {
             Strength -> "$n%"
+            Vignette -> "$n"
             Exposure -> "$sign${abs(n) / 10}.${abs(n) % 10}"
             else -> "$sign${abs(n)}"
         }
@@ -44,6 +51,7 @@ data class Adjustments(
     val warmth: Float = Tool.Warmth.default,
     val highlights: Float = Tool.Highlights.default,
     val shadows: Float = Tool.Shadows.default,
+    val vignette: Float = Tool.Vignette.default,
     val mix: ColourMix = ColourMix(),
 ) {
     /** Whether the sliders change the picture by themselves. Strength only matters with a LUT. */
@@ -57,6 +65,7 @@ data class Adjustments(
         Tool.Warmth -> warmth
         Tool.Highlights -> highlights
         Tool.Shadows -> shadows
+        Tool.Vignette -> vignette
     }
 
     fun with(tool: Tool, value: Float) = when (tool) {
@@ -67,5 +76,6 @@ data class Adjustments(
         Tool.Warmth -> copy(warmth = value)
         Tool.Highlights -> copy(highlights = value)
         Tool.Shadows -> copy(shadows = value)
+        Tool.Vignette -> copy(vignette = value)
     }
 }

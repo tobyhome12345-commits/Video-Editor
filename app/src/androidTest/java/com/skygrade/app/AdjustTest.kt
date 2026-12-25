@@ -108,15 +108,24 @@ class AdjustTest : DeviceTest() {
         assertTrue("on-screen colours are off by $error of 255", error < 3.0)
         shot("22_all_after")
 
+        // The vignette takes the light from the edges, and leaves the middle.
+        val bright = picture()
+        drag(Tool.Vignette, 0.75f)
+        val bird = picture()
+        assertTrue("the edge stayed bright", difference(bright, bird, 0f, 0.06f) > 25)
+        assertTrue("the middle changed", difference(bright, bird, 0.46f, 0.54f) < 6)
+        shot("28_vignette")
+        val withVignette = vm { it.adjust.value }
+
         // Turning the phone keeps everything.
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         waitUntil("landscape") { device.displayWidth > device.displayHeight }
         setSplit(0.5f)
-        find(By.desc("Shadows slider"))
+        find(By.desc("Vignette slider"))
         shot("23_landscape_sliders")
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
         waitUntil("portrait") { device.displayWidth < device.displayHeight }
-        assertEquals(look, vm { it.adjust.value })
+        assertEquals(withVignette, vm { it.adjust.value })
 
         // Undo each one, and the picture is back to the original.
         for (tool in Tool.entries.filter { it != Tool.Strength }) {
