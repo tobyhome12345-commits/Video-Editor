@@ -58,10 +58,20 @@ abstract class DeviceTest {
             // Without this, UiAutomator can keep reading an old copy of the screen.
             instrumentation.uiAutomation.clearCache()
             device.findObject(by)?.let { return it }
+            closeFrozenSystemMessage()
             Thread.sleep(150)
         }
         shot("FAILED_${System.nanoTime()}")
         throw AssertionError("Not on screen: $by")
+    }
+
+    /**
+     * Without a graphics card, parts of Android itself can freeze for a moment, and then it covers the app with a message.
+     * When it's about this app, it stays, so the test fails.
+     */
+    private fun closeFrozenSystemMessage() {
+        val wait = device.findObject(By.res("android:id/aerr_wait")) ?: return
+        if (device.findObject(By.textStartsWith("SkyGrade isn")) == null) runCatching { wait.click() }
     }
 
     /** The tabs under the tools. */
@@ -142,7 +152,10 @@ abstract class DeviceTest {
      * Waits for the right picture. When Media3 waits for a lost frame it gives up after half a second on
      * a phone, but only after 20 seconds on an emulator.
      */
-    protected fun waitForPicture(what: String, check: (Bitmap) -> Boolean) = waitUntil(what, 45_000) { check(picture()) }
+    protected fun waitForPicture(what: String, check: (Bitmap) -> Boolean) = waitUntil(what, 45_000) {
+        closeFrozenSystemMessage()
+        check(picture())
+    }
 
     protected fun waitUntilNotBlack() = waitForPicture("picture is showing") {
         difference(it, Bitmap.createBitmap(it.width, it.height, Bitmap.Config.ARGB_8888)) > 25

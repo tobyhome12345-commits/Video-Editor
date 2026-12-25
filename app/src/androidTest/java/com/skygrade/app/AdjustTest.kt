@@ -13,7 +13,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
-/** The sliders, moved with a finger on a paused 4K clip and checked against the maths. */
+/**
+ * The sliders, moved with a finger on a paused clip and checked against the maths.
+ * The clip is small, as this says nothing about size and 4K takes an emulator minutes.
+ */
 @RunWith(AndroidJUnit4::class)
 class AdjustTest : DeviceTest() {
 
@@ -28,7 +31,6 @@ class AdjustTest : DeviceTest() {
 
     /** One colour changes, and the others stay as they were. */
     @Test fun singleColours_changeOnTheirOwn() {
-        // A small clip, as this says nothing about size and 4K takes an emulator minutes.
         openAndWait(addToGallery("wide_gamut_tag.mp4"))
         setSplit(0f)
         val plain = picture()
@@ -76,7 +78,7 @@ class AdjustTest : DeviceTest() {
     }
 
     @Test fun slidersChangeThePictureExactly() {
-        openAndWait(addToGallery("flight_4k_8bit.mp4"))
+        openAndWait(addToGallery("wide_gamut_tag.mp4"))
         val original = picture()
 
         // Works without a LUT, and only the "after" side changes.
