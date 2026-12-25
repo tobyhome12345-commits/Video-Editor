@@ -44,9 +44,10 @@ data class Adjustments(
     val warmth: Float = Tool.Warmth.default,
     val highlights: Float = Tool.Highlights.default,
     val shadows: Float = Tool.Shadows.default,
+    val mix: ColourMix = ColourMix(),
 ) {
     /** Whether the sliders change the picture by themselves. Strength only matters with a LUT. */
-    val active get() = Tool.entries.any { it != Tool.Strength && this[it] != 0f }
+    val active get() = mix.active || Tool.entries.any { it != Tool.Strength && this[it] != 0f }
 
     operator fun get(tool: Tool) = when (tool) {
         Tool.Strength -> strength

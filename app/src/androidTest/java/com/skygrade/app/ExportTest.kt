@@ -14,6 +14,8 @@ import com.skygrade.app.grade.BarSize
 import com.skygrade.app.grade.BarStyle
 import com.skygrade.app.grade.CubeLut
 import com.skygrade.app.grade.FilmBars
+import com.skygrade.app.grade.Hue
+import com.skygrade.app.grade.HuePart
 import com.skygrade.app.grade.Tool
 import org.junit.Assert.*
 import org.junit.Test
@@ -71,7 +73,8 @@ class ExportTest : DeviceTest() {
         val file = instrumentation.context.assets.open("SkyGrade-Starter.cube").readBytes()
         vm { it.importLuts(listOf(Uri.fromFile(File(context.cacheDir, "SkyGrade-Starter.cube").apply { writeBytes(file) }))) }
         waitUntil("LUT on") { vm { !it.luts.value.busy && it.luts.value.active != null } }
-        vm { it.setAdjust(Tool.Exposure, 0.5f); it.setAdjust(Tool.Contrast, 0.3f); it.setAdjust(Tool.Saturation, 0.2f) }
+        vm { it.setAdjust(Tool.Exposure, 0.5f); it.setAdjust(Tool.Contrast, 0.3f); it.setAdjust(Tool.Saturation, 0.2f)
+            it.setMix(Hue.Green, HuePart.Richness, 0.6f); it.setMix(Hue.Blue, HuePart.Brightness, -0.4f) }
 
         find(By.text("Trim")).click()
         val bar = find(By.desc("Trim slider")).visibleBounds
@@ -147,7 +150,7 @@ class ExportTest : DeviceTest() {
     @Test fun filmBars_lookRight_andACropMakesTheVideoWider() {
         openAndWait(addToGallery("flight_4k_8bit.mp4"))
         val original = picture()
-        pickTool("Film bars")
+        openTab("Bars")
         // Only the top 8% of what picture() sees is a bar, on both sides of the before/after line.
         fun bar() = picture().let { p -> listOf(0.25f, 0.75f).map { colour(p.getPixel((p.width * it).toInt(), p.height * 3 / 100))[1] } }
         find(By.text("Cinema")).click()
@@ -175,7 +178,7 @@ class ExportTest : DeviceTest() {
         // An upright clip gets bars that are as big a part of it.
         val source = addToGallery("portrait.mp4")
         openAndWait(source)
-        pickTool("Film bars")
+        openTab("Bars")
         find(By.text("Crop")).click()
         find(By.text("Cinema")).click()
         vm { it.trimTo(500, 2000, true); it.startExport() }

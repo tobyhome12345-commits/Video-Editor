@@ -27,11 +27,10 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -42,50 +41,176 @@ import androidx.compose.ui.unit.sp
 import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.BarSize
 import com.skygrade.app.grade.BarStyle
+import com.skygrade.app.grade.ColourMix
 import com.skygrade.app.grade.FilmBars
+import com.skygrade.app.grade.Hue
+import com.skygrade.app.grade.HuePart
 import com.skygrade.app.grade.Tool
 import com.skygrade.app.grade.Trim
 
-private const val TRIM = "Trim"
-private const val BARS = "Film bars"
+/** Everything there is to change, in groups that fit the screen without scrolling. The bigger the [weight], the wider its tab. */
+private enum class Tab(val label: String, val weight: Float, val tools: List<Tool> = emptyList()) {
+    Luts("LUTs", 1f),
+    Light("Light", 1f, listOf(Tool.Exposure, Tool.Contrast, Tool.Highlights, Tool.Shadows)),
+    Colour("Colour", 1.15f, listOf(Tool.Strength, Tool.Saturation, Tool.Warmth)),
+    OneColour("One colour", 1.6f),
+    Bars("Bars", 0.95f),
+    Trim("Trim", 0.95f),
+}
 
-/** The [offered] sliders, film bars and trim. Pick a tool, then use it. One at a time leaves the picture in view. */
+/**
+ * The [offered] sliders, single colours, film bars and trim. Pick a tab, then a tool, then use it. The tabs are at the
+ * bottom, so they stay under your finger while what's above them changes. [luts] is only there if it needs a tab.
+ */
 @Composable
 fun AdjustBar(
+    luts: (@Composable () -> Unit)?,
     offered: List<Tool>, adjust: Adjustments, hasLut: Boolean, hdr: Boolean, landscape: Boolean, trim: Trim?, duration: Long,
     bars: FilmBars, onBars: (FilmBars) -> Unit,
-    onChange: (Tool, Float) -> Unit, onTrim: (start: Long, end: Long, showStart: Boolean) -> Unit, onTrimDone: () -> Unit,
+    onChange: (Tool, Float) -> Unit, onMix: (Hue, HuePart, Float) -> Unit,
+    onTrim: (start: Long, end: Long, showStart: Boolean) -> Unit, onTrimDone: () -> Unit,
     onTrimReset: () -> Unit, onAdjusting: (Boolean) -> Unit,
 ) {
-    var picked by rememberSaveable { mutableStateOf(Tool.Exposure.label) }
-    val sliders = if (hdr) emptyList() else offered
-    // The last clip may have had a slider that this one doesn't.
-    val tool = if (picked == BARS || picked == TRIM || sliders.any { it.label == picked }) picked
-        else if (hdr) TRIM else Tool.Exposure.label
-    val tools = @Composable { modifier: Modifier ->
-        ToolRow(
-            sliders.map { Item(it.label, it.text(adjust[it]), adjust[it] != it.default) } + Item(BARS, bars.style.label, bars.on),
-            Item(TRIM, formatTimeExact(trim?.length ?: duration), trim != null), tool, modifier,
-        ) { picked = it }
+    var picked by rememberSaveable { mutableStateOf(Tab.Light) }
+    var light by rememberSaveable { mutableStateOf(Tool.Exposure) }
+    var colour by rememberSaveable { mutableStateOf(Tool.Saturation) }
+    var hue by rememberSaveable { mutableStateOf(Hue.Orange) }
+    var part by rememberSaveable { mutableStateOf(HuePart.Richness) }
+    val tabs = Tab.entries.filter { if (it == Tab.Luts) luts != null else !hdr || it == Tab.Bars || it == Tab.Trim }
+    // The last clip may have had a tab that this one doesn't.
+    val tab = if (picked in tabs) picked else if (hdr) Tab.Trim else Tab.Light
+    val side = Modifier.fillMaxWidth().padding(horizontal = if (landscape) 24.dp else 12.dp)
+    Column {
+        AnimatedContent(tab, Modifier.fillMaxWidth(), { Motion.swap() }, Alignment.BottomCenter, "tab") { shown ->
+            when (shown) {
+                Tab.Luts -> luts?.invoke()
+                Tab.Light, Tab.Colour -> {
+                    val tools = shown.tools.filter { it in offered }
+                    // The last clip may have had a slider that this one doesn't, too.
+                    val tool = (if (shown == Tab.Light) light else colour).let { if (it in tools) it else tools.first() }
+                    ToolPanel(
+                        landscape, side, tools.map { Item(it.label, it.text(adjust[it]), adjust[it] != it.default) }, tools.indexOf(tool),
+                        { if (shown == Tab.Light) light = tools[it] else colour = tools[it] },
+                    ) { at ->
+                        val slider = tools[at]
+                        if (slider == Tool.Strength && !hasLut) Text("Pick a LUT first, then set how strong it is", color = Mist, fontSize = 14.sp)
+                        else ToolSlider(slider, slider.label, adjust[slider], { onChange(slider, it) }, onAdjusting)
+                    }
+                }
+                Tab.OneColour -> {
+                    val parts = @Composable { modifier: Modifier ->
+                        ToolPanel(
+                            landscape, modifier, HuePart.entries.map { Item(it.label, MIX.text(adjust.mix[hue, it]), adjust.mix[hue, it] != 0f) },
+                            part.ordinal, { part = HuePart.entries[it] },
+                        ) { at ->
+                            val each = HuePart.entries[at]
+                            // Another colour is another slider, so one that's gliding back to zero can't land on the wrong one.
+                            key(hue) { ToolSlider(MIX, "${hue.label} ${each.label.lowercase()}", adjust.mix[hue, each], { onMix(hue, each, it) }, onAdjusting) }
+                        }
+                    }
+                    if (landscape) Row(side, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                        HuePicker(adjust.mix, hue, Modifier.weight(0.42f)) { hue = it }
+                        parts(Modifier.weight(0.58f))
+                    } else Column {
+                        HuePicker(adjust.mix, hue, side) { hue = it }
+                        Spacer(Modifier.height(4.dp))
+                        parts(side)
+                    }
+                }
+                Tab.Bars -> BarsPicker(bars, hdr, landscape, onBars)
+                Tab.Trim -> Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val length = @Composable { Text(
+                        "Keeping ${formatTimeExact(trim?.length ?: duration)}", color = if (trim != null) Amber else Mist,
+                        style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+                    ) }
+                    if (!landscape) Box(Modifier.height(50.dp), Alignment.Center) { length() }
+                    Row(Modifier.height(48.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                        if (landscape) length()
+                        TrimSlider(trim, duration, onTrim, onTrimDone, onTrimReset, onAdjusting)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        TabRow(tabs, tab, { when (it) {
+            Tab.Luts -> hasLut
+            Tab.Light, Tab.Colour -> it.tools.any { tool -> tool in offered && adjust[tool] != tool.default }
+            Tab.OneColour -> adjust.mix.active
+            Tab.Bars -> bars.on
+            Tab.Trim -> trim != null
+        } }, side) { picked = it }
     }
-    val panel = @Composable { modifier: Modifier ->
-        AnimatedContent(tool, modifier, { Motion.swap() }, Alignment.Center, "tool") { shown ->
-            val slider = sliders.find { it.label == shown }
-            if (shown == BARS) BarsPicker(bars, hdr, landscape, onBars)
-            else Box(Modifier.fillMaxWidth().height(48.dp), Alignment.Center) {
-                if (slider == null) TrimSlider(trim, duration, onTrim, onTrimDone, onTrimReset, onAdjusting)
-                else if (slider == Tool.Strength && !hasLut) Text("Pick a LUT first, then set how strong it is", color = Mist, fontSize = 14.sp)
-                else ToolSlider(slider, adjust[slider], { onChange(slider, it) }, onAdjusting)
+}
+
+/** Single colours go up to 100 either way, just like contrast. */
+private val MIX = Tool.Contrast
+
+/** The tabs always all fit. A dot shows which ones have something that's been changed. */
+@Composable
+private fun TabRow(tabs: List<Tab>, picked: Tab, changed: (Tab) -> Boolean, modifier: Modifier, onPick: (Tab) -> Unit) {
+    val whole = tabs.sumOf { it.weight.toDouble() }.toFloat()
+    val before = tabs.takeWhile { it != picked }.sumOf { it.weight.toDouble() }.toFloat()
+    val left = animateFloatAsState(before / whole, Motion.soft(), label = "tab start")
+    val wide = animateFloatAsState(picked.weight / whole, Motion.soft(), label = "tab width")
+    Row(modifier.height(40.dp).drawBehind {
+        val round = CornerRadius(20.dp.toPx())
+        drawRoundRect(Color.White.copy(alpha = 0.08f), cornerRadius = round)
+        drawRoundRect(Color.White.copy(alpha = 0.2f), Offset(left.value * size.width, 0f), Size(wide.value * size.width, size.height), round)
+    }) {
+        for (tab in tabs) key(tab) {
+            Box(Modifier.weight(tab.weight).fillMaxHeight().clip(CircleShape).selectable(tab == picked, role = Role.Tab) { onPick(tab) }, Alignment.Center) {
+                val color by animateColorAsState(if (tab == picked) Color.White else Color.White.copy(alpha = 0.7f), Motion.quick(), label = tab.label)
+                Text(tab.label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                val dot = animateFloatAsState(if (changed(tab)) 1f else 0f, Motion.bouncy(), label = "changed")
+                Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).size(4.dp).graphicsLayer { scaleX = dot.value; scaleY = dot.value }.background(Amber, CircleShape))
             }
         }
     }
-    if (landscape) Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-        tools(Modifier.width(if (hdr) 170.dp else 400.dp))
-        Spacer(Modifier.width(16.dp))
-        panel(Modifier.weight(1f))
-    } else Column {
-        tools(Modifier.fillMaxWidth().padding(horizontal = 12.dp))
-        panel(Modifier.fillMaxWidth().padding(horizontal = 24.dp))
+}
+
+/** A row of colours. The picked one opens up to show its name, and a dot shows which ones have been changed. */
+@Composable
+private fun HuePicker(mix: ColourMix, picked: Hue, modifier: Modifier, onPick: (Hue) -> Unit) {
+    Row(modifier.height(44.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
+        for (hue in Hue.entries) {
+            val open by animateFloatAsState(if (hue == picked) 1f else 0f, Motion.soft(), label = hue.label)
+            Box(
+                Modifier.weight(1f + 1.1f * open.coerceAtLeast(0f)).fillMaxHeight().clip(RoundedCornerShape(14.dp))
+                    .semantics { contentDescription = hue.label }.selectable(hue == picked, role = Role.RadioButton) { onPick(hue) },
+                Alignment.Center,
+            ) {
+                Box(Modifier.widthIn(max = 26.dp + 60.dp * open.coerceAtLeast(0f)).fillMaxWidth().height(26.dp).background(Color(hue.rgb), CircleShape), Alignment.Center) {
+                    if (open > 0.5f) Text(hue.label, Modifier.clearAndSetSemantics {}, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                }
+                val dot = animateFloatAsState(if (mix.changed(hue)) 1f else 0f, Motion.bouncy(), label = "changed")
+                Box(Modifier.align(Alignment.BottomCenter).size(5.dp).graphicsLayer { scaleX = dot.value; scaleY = dot.value }.background(Amber, CircleShape))
+            }
+        }
+    }
+}
+
+/** Buttons that share the width, and the slider for the one that's picked: under them, or next to them in landscape. */
+@Composable
+private fun ToolPanel(landscape: Boolean, modifier: Modifier, items: List<Item>, picked: Int, onPick: (Int) -> Unit, slider: @Composable (Int) -> Unit) {
+    val spot = animateFloatAsState(picked.toFloat(), Motion.soft(), label = "tool")
+    val buttons = @Composable { width: Modifier ->
+        Row(width.drawBehind {
+            val each = size.width / items.size
+            drawRoundRect(Color.White.copy(alpha = 0.16f), Offset(spot.value * each + 2.dp.toPx(), 0f), Size(each - 4.dp.toPx(), size.height), CornerRadius(14.dp.toPx()))
+        }) { items.forEachIndexed { i, item -> ToolButton(item, i == picked, Modifier.weight(1f)) { onPick(i) } } }
+    }
+    val under = @Composable { width: Modifier ->
+        AnimatedContent(picked, width.height(48.dp), { Motion.swap() }, Alignment.Center, "tool slider") { shown ->
+            // While one group makes way for another, the old one may be longer.
+            if (shown < items.size) Box(Modifier.fillMaxWidth().height(48.dp), Alignment.Center) { slider(shown) }
+        }
+    }
+    if (landscape) Row(modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        buttons(Modifier.weight(1f))
+        under(Modifier.weight(1f))
+    } else Column(modifier) {
+        buttons(Modifier.fillMaxWidth())
+        under(Modifier.fillMaxWidth().padding(horizontal = 12.dp))
     }
 }
 
@@ -105,11 +230,11 @@ private fun BarsPicker(bars: FilmBars, hdr: Boolean, landscape: Boolean, onChang
     }
     if (landscape) {
         val scroll = rememberScrollState()
-        Row(Modifier.fillMaxWidth().height(48.dp).fadingEnds(scroll).horizontalScroll(scroll), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp).height(50.dp).fadingEnds(scroll).horizontalScroll(scroll), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             look(Modifier.width(52.dp * styles.size))
             size(Modifier.width(60.dp * BarSize.entries.size))
         }
-    } else Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(8.dp)) {
+    } else Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 5.dp), Arrangement.spacedBy(8.dp)) {
         look(Modifier.fillMaxWidth())
         size(Modifier.fillMaxWidth())
     }
@@ -140,45 +265,6 @@ private fun Choices(name: String, options: List<String>, picked: Int, highlight:
 /** What a tool's button says. */
 private class Item(val label: String, val value: String, val changed: Boolean)
 
-/** The tools scroll if they don't fit. The [last] one stays put at the end, so it's always one tap away. */
-@Composable
-private fun ToolRow(tools: List<Item>, last: Item, picked: String, modifier: Modifier, onPick: (String) -> Unit) = BoxWithConstraints(modifier) {
-    val gap = 4.dp
-    val lastWidth = 72.dp
-    val room = maxWidth - lastWidth - gap
-    val even = (room - gap * (tools.size - 1)) / tools.size
-    // If they don't all fit, one is cut in half, which shows that there's more.
-    val each = if (even >= 66.dp) even else (room - gap * 4) / 4.5f
-    val scroll = rememberScrollState()
-    val density = LocalDensity.current
-    val index = tools.indexOfFirst { it.label == picked }
-    LaunchedEffect(index, each) {
-        if (index < 0) return@LaunchedEffect
-        with(density) {
-            val start = ((each + gap) * index).toPx()
-            val end = start + each.toPx()
-            // In the middle, so its neighbours show too.
-            if (start < scroll.value || end > scroll.value + room.toPx()) scroll.animateScrollTo(((start + end - room.toPx()) / 2).toInt(), Motion.soft())
-        }
-    }
-    // One highlight that glides to the picked tool, and fades out where it is when it's the last one's turn.
-    var place by remember { mutableIntStateOf(index.coerceAtLeast(0)) }
-    if (index >= 0) place = index
-    val spot = animateFloatAsState(place.toFloat(), Motion.soft(), label = "tool")
-    val scrolling = animateFloatAsState(if (index < 0) 0f else 1f, Motion.quick(), label = "tool or last")
-    fun DrawScope.highlight(x: Float, width: Float, alpha: Float) =
-        drawRoundRect(Color.White.copy(alpha = 0.16f * alpha), Offset(x, 0f), Size(width, size.height), CornerRadius(14.dp.toPx()))
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(gap)) {
-        Row(
-            Modifier.width(room).fadingEnds(scroll).horizontalScroll(scroll).drawBehind {
-                highlight(spot.value * (each + gap).toPx(), each.toPx(), scrolling.value)
-            },
-            Arrangement.spacedBy(gap),
-        ) { for (t in tools) ToolButton(t, t.label == picked, Modifier.width(each)) { onPick(t.label) } }
-        ToolButton(last, index < 0, Modifier.width(lastWidth).drawBehind { highlight(0f, size.width, 1f - scrolling.value) }) { onPick(last.label) }
-    }
-}
-
 /** Fades out the sides where there's more to scroll to. */
 private fun Modifier.fadingEnds(scroll: ScrollState) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
     drawContent()
@@ -205,16 +291,16 @@ private fun ToolButton(item: Item, selected: Boolean, modifier: Modifier, onClic
 }
 
 @Composable
-private fun ToolSlider(tool: Tool, value: Float, onChange: (Float) -> Unit, onAdjusting: (Boolean) -> Unit) {
+private fun ToolSlider(tool: Tool, name: String, value: Float, onChange: (Float) -> Unit, onAdjusting: (Boolean) -> Unit) {
     val reset = rememberSmoothReset(value, onChange)
     Row(verticalAlignment = Alignment.CenterVertically) {
         // Strength fills from the left. The others fill from the middle, where nothing changes.
         ValueSlider(
-            tool.label, value, tool.min..tool.max, tool.default, tool.text(value), tool::snap, reset, Modifier.weight(1f),
+            name, value, tool.min..tool.max, tool.default, tool.text(value), tool::snap, reset, Modifier.weight(1f),
             fillFrom = if (tool == Tool.Strength) 0f else tool.default, marked = tool != Tool.Strength, onChange, onAdjusting,
         )
         // Always takes up its space, so the slider doesn't jump under your finger.
-        ResetButton(value != tool.default, "Reset ${tool.label.lowercase()}") { reset.run(tool.default) }
+        ResetButton(value != tool.default, "Reset ${name.lowercase()}") { reset.run(tool.default) }
     }
 }
 

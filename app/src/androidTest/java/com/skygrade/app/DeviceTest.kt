@@ -64,24 +64,16 @@ abstract class DeviceTest {
         throw AssertionError("Not on screen: $by")
     }
 
-    protected fun pickTool(tool: Tool) = pickTool(tool.label)
+    /** The tabs under the tools. */
+    protected fun openTab(label: String) {
+        find(By.text(label)).click()
+        Thread.sleep(700)
+    }
 
-    /** Taps a tool's name, after scrolling to it if needed. */
-    protected fun pickTool(label: String) {
-        val name = By.text(label)
-        instrumentation.uiAutomation.clearCache()
-        // Everything but trim scrolls, and trim is always there.
-        val row = find(By.text("Trim")).visibleBounds
-        for (direction in listOf(1, 1, -1, -1, -1)) {
-            val seen = device.findObject(name)
-            if (seen != null && seen.visibleBounds.right < row.left - 40 && seen.visibleBounds.left > 40) break
-            val (from, to) = if (direction > 0) 0.65f to 0.25f else 0.25f to 0.65f
-            device.swipe((device.displayWidth * from).toInt(), row.centerY(), (device.displayWidth * to).toInt(), row.centerY(), 20)
-            Thread.sleep(700)
-            instrumentation.uiAutomation.clearCache()
-        }
-        find(name).click()
-        Thread.sleep(700) // the row may move to show all of it
+    protected fun pickTool(tool: Tool) {
+        openTab(if (tool in listOf(Tool.Strength, Tool.Saturation, Tool.Warmth)) "Colour" else "Light")
+        find(By.text(tool.label)).click()
+        Thread.sleep(400)
     }
 
     protected fun shot(name: String) {

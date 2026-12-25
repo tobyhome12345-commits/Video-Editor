@@ -1,12 +1,19 @@
 package com.skygrade.app
 
 import com.skygrade.app.grade.Adjustments
+import com.skygrade.app.grade.ColourMix
 import com.skygrade.app.grade.CubeLut
+import com.skygrade.app.grade.Hue
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cbrt
+import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.log10
 import kotlin.math.log2
 import kotlin.math.pow
+import kotlin.math.sin
 
 /** A strong, lopsided look, so mixed-up colour channels or a flipped axis can't go unnoticed. */
 fun testLook(r: Float, g: Float, b: Float) = floatArrayOf(
@@ -78,18 +85,57 @@ private fun tone(color: DoubleArray, a: Adjustments, film: Int): DoubleArray {
     return if (abs(moved - top) < 1e-6) c else DoubleArray(3) { code(light(c[it]) * light(moved) / light(top)) }
 }
 
+/** The single colours. */
+private fun mixed(c: DoubleArray, mix: ColourMix, pale: Double): DoubleArray {
+    val (r, g, b) = DoubleArray(3) { c[it].pow(2.2) }
+    val l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    val m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    val s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    val light = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+    val y = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    val z = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    val strong = hypot(y, z)
+    if (strong < 1e-5) return c
+    fun smooth(x: Double) = x.coerceIn(0.0, 1.0).let { it * it * (3 - 2 * it) }
+    fun around(x: Double) = ((x % 360) + 360) % 360
+    val hue = Math.toDegrees(atan2(z, y))
+    // It's always between two of them, which share it.
+    val hues = Hue.entries
+    val from = hues.indices.first { around(hue - hues[it].middle) < around(hues[(it + 1) % hues.size].middle.toDouble() - hues[it].middle) }
+    val to = (from + 1) % hues.size
+    val part = smooth(around(hue - hues[from].middle) / around(hues[to].middle.toDouble() - hues[from].middle))
+    val all = mix.forShader()
+    val (turn, rich, bright) = DoubleArray(3) { all[from * 3 + it] * (1 - part) + all[to * 3 + it] * part }
+    val gate = smooth(strong / pale)
+    val newLight = light * (1 + bright * gate * (if (bright > 0) 0.9 * (1 - light) else 0.35))
+    val more = (if (rich < 0) 1 + rich else 1 + rich / (1 + (strong / 0.08).pow(2)) * (light / 0.35).coerceIn(0.0, 1.0)) *
+        strong * newLight / light
+    val angle = Math.toRadians(hue + turn)
+    val p = more * cos(angle)
+    val q = more * sin(angle)
+    val l3 = (newLight + 0.3963377774 * p + 0.2158037573 * q).pow(3)
+    val m3 = (newLight - 0.1055613458 * p - 0.0638541728 * q).pow(3)
+    val s3 = (newLight - 0.0894841775 * p - 1.2914855480 * q).pow(3)
+    val rgb = doubleArrayOf(4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+        -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3, -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3)
+    val grey = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]).coerceIn(0.0, 1.0)
+    val fits = minOf(1.0, rgb.minOf { (if (it >= grey) 1 - grey else grey) / maxOf(abs(it - grey), 1e-6) })
+    return DoubleArray(3) { maxOf(grey + (rgb[it] - grey) * fits, 0.0).pow(1 / 2.2) }
+}
+
 /**
- * The whole grade on the CPU: less exposure, warmth, highlights and shadows, LUT, strength, more exposure, contrast, saturation.
+ * The whole grade on the CPU: less exposure, warmth, highlights and shadows, LUT, strength, more exposure, contrast, saturation,
+ * single colours. [lutOn] is for a color that already went through a LUT.
  * [film] is 0 for D-Log M, 1 for Samsung Log and 2 for normal video.
  */
-fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments, film: Int = 0): FloatArray {
+fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments, film: Int = 0,
+    lutOn: Double = if (lut == null) 0.0 else a.strength.toDouble()): FloatArray {
     val less = 2.0.pow(a.exposure.toDouble())
     fun darker(c: Double) = when (film) {
         1 -> samsungToCode(samsungToLight(c) * less)
         2 -> c * less.pow(1 / 2.2)
         else -> toCode(toLight(c) * less)
     }
-    val lutOn = if (lut == null) 0.0 else a.strength.toDouble()
     val exposed = tone(DoubleArray(3) { color[it].toDouble().let { c -> if (a.exposure < 0) darker(c) else c } }, a, film)
     val looked = lut?.lookUp(exposed[0].toFloat(), exposed[1].toFloat(), exposed[2].toFloat())
     val graded = DoubleArray(3) {
@@ -117,5 +163,6 @@ fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments, film: Int = 0): Floa
         val most = c.minOf { (if (it >= grey) 1 - grey else grey) / maxOf(abs(it - grey), 1e-4) - 1 }.coerceAtLeast(1e-4)
         times = 1 + most * (1 - exp(-more / most))
     }
-    return FloatArray(3) { (grey + (c[it] - grey) * times).coerceIn(0.0, 1.0).toFloat() }
+    val done = DoubleArray(3) { (grey + (c[it] - grey) * times).coerceIn(0.0, 1.0) }
+    return (if (a.mix.active) mixed(done, a.mix, if (film == 2) 0.07 else 0.035 + 0.035 * lutOn) else done).let { FloatArray(3) { i -> it[i].toFloat() } }
 }

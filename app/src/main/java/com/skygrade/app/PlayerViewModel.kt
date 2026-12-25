@@ -32,9 +32,12 @@ import com.skygrade.app.grade.BarMove
 import com.skygrade.app.grade.BarSize
 import com.skygrade.app.grade.BarStyle
 import com.skygrade.app.grade.ClipExporter
+import com.skygrade.app.grade.ColourMix
 import com.skygrade.app.grade.CubeLut
 import com.skygrade.app.grade.Film
 import com.skygrade.app.grade.FilmBars
+import com.skygrade.app.grade.Hue
+import com.skygrade.app.grade.HuePart
 import com.skygrade.app.grade.GradeEffect
 import com.skygrade.app.grade.GradeRenderersFactory
 import com.skygrade.app.grade.GradeSettings
@@ -157,7 +160,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     private val _adjust = MutableStateFlow(
         saved.get<FloatArray>(KEY_ADJUST)
-            ?.foldIndexed(Adjustments()) { i, all, value -> all.with(Tool.entries[i], value) } ?: Adjustments())
+            ?.foldIndexed(Adjustments()) { i, all, value -> all.with(Tool.entries[i], value) }.let { it ?: Adjustments() }
+            .copy(mix = ColourMix.of(saved[KEY_MIX])))
     val adjust = _adjust.asStateFlow()
 
     private val _bars = MutableStateFlow(
@@ -760,9 +764,16 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         }
     }
 
+    fun setMix(hue: Hue, part: HuePart, value: Float) {
+        val now = _adjust.value
+        changeAdjust(now.copy(mix = now.mix.with(hue, part, value.coerceIn(-1f, 1f))))
+        redraw()
+    }
+
     private fun changeAdjust(new: Adjustments) {
         _adjust.value = new
         saved[KEY_ADJUST] = FloatArray(Tool.entries.size) { new[Tool.entries[it]] }
+        saved[KEY_MIX] = new.mix.values.toFloatArray()
         grade.adjustments = new
     }
 
@@ -942,6 +953,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         const val KEY_LUT = "lut"
         const val KEY_SPLIT = "split"
         const val KEY_ADJUST = "adjust"
+        const val KEY_MIX = "mix"
         const val KEY_TRIM = "trim"
         const val KEY_BARS = "bars"
         const val MIN_TRIM_MS = 500L

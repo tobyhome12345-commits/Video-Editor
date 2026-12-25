@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import com.skygrade.app.grade.CubeLut
+import com.skygrade.app.grade.Hue
+import com.skygrade.app.grade.HuePart
 import com.skygrade.app.grade.Tool
 import org.junit.Assert.*
 import org.junit.Test
@@ -22,6 +24,50 @@ class AdjustTest : DeviceTest() {
         device.drag(x(vm { it.adjust.value[tool] }), bar.centerY(), x(to), bar.centerY(), 40)
         Thread.sleep(1200)
         assertEquals(tool.label, to, vm { it.adjust.value[tool] }, (tool.max - tool.min) * 0.08f)
+    }
+
+    /** One colour changes, and the others stay as they were. */
+    @Test fun singleColours_changeOnTheirOwn() {
+        openAndWait(addToGallery("flight_4k_8bit.mp4"))
+        vm { v -> v.selectLut(v.luts.value.library.first { it.name == "Vibrant" }) }
+        waitUntil("LUT on") { vm { it.luts.value.active != null } }
+        setSplit(0f)
+        val start = picture()
+        openTab("One colour")
+        shot("24_one_colour")
+        fun drag(hue: Hue, part: HuePart, to: Float) {
+            find(By.desc(hue.label)).click()
+            Thread.sleep(500)
+            find(By.text(part.label)).click()
+            val bar = find(By.desc("${hue.label} ${part.label.lowercase()} slider")).visibleBounds
+            Thread.sleep(500)
+            fun x(value: Float) = (bar.left + bar.width() * (0.04f + 0.46f * (value + 1))).toInt()
+            device.drag(x(0f), bar.centerY(), x(to), bar.centerY(), 40)
+            Thread.sleep(1200)
+            assertEquals("$hue $part", to, vm { it.adjust.value.mix[hue, part] }, 0.16f)
+        }
+        drag(Hue.Orange, HuePart.Richness, 0.8f)
+        drag(Hue.Green, HuePart.Shade, -0.5f)
+        drag(Hue.Green, HuePart.Richness, 0.8f)
+        drag(Hue.Purple, HuePart.Brightness, -0.6f)
+        shot("25_one_colour_changed")
+        val look = vm { it.adjust.value }
+        val error = difference(start, picture(), 0.02f, 0.98f) { grade(colour(it), null, look.copy(strength = 1f), film = 0, lutOn = 1.0) }
+        assertTrue("on-screen colours are off by $error of 255", error < 3.0)
+        assertTrue("nothing changed", difference(start, picture(), 0.02f, 0.98f) > 1)
+
+        scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        waitUntil("landscape") { device.displayWidth > device.displayHeight }
+        setSplit(0.5f)
+        find(By.desc("Purple brightness slider"))
+        shot("26_one_colour_landscape")
+        openTab("LUTs")
+        find(By.text("LUT library"))
+        shot("27_luts_landscape")
+        openTab("One colour")
+        find(By.desc("Reset purple brightness")).click()
+        waitUntil("reset") { vm { it.adjust.value.mix[Hue.Purple, HuePart.Brightness] } == 0f }
+        assertTrue("only that one", vm { it.adjust.value.mix.changed(Hue.Green) })
     }
 
     @Test fun slidersChangeThePictureExactly() {

@@ -74,7 +74,8 @@ class GradeSettings {
  * SDR clips (log footage counts as SDR), so there's no colour conversion before the lookup.
  *
  * Steadying the picture comes first, in the same pass, so it's only ever resampled once.
- * Then the order is less exposure, warmth, highlights and shadows, LUT, LUT strength, more exposure, contrast, saturation.
+ * Then the order is less exposure, warmth, highlights and shadows, LUT, LUT strength, more exposure, contrast, saturation,
+ * and single colours.
  * Film bars go on top of all that.
  */
 class GradeEffect(private val settings: GradeSettings) : GlEffect {
@@ -143,6 +144,8 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         GLES30.glUniform1i(program.at("uFilm"), settings.film.ordinal)
         GLES30.glUniform4f(program.at("uAdjust"), adjust.strength, 2f.pow(adjust.exposure), adjust.contrast, adjust.saturation)
         GLES30.glUniform3f(program.at("uTone"), adjust.warmth, adjust.highlights, adjust.shadows)
+        GLES30.glUniform1f(program.at("uMixing"), if (adjust.mix.active) 1f else 0f)
+        if (adjust.mix.active) GLES30.glUniform3fv(program.at("uMix"), Hue.entries.size, adjust.mix.forShader(), 0)
         val bars = settings.bars
         val cut = bars.cut(width, height)
         GLES30.glUniform1f(program.at("uCut"), if (crops(bars)) cut else 0f)
@@ -314,6 +317,8 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             uniform int uFilm; // 0 D-Log M, 1 Samsung Log, 2 normal video
             uniform vec4 uAdjust; // LUT strength, exposure gain, contrast, saturation
             uniform vec3 uTone; // warmth, highlights, shadows
+            uniform float uMixing; // 1 when any single colour changes
+            uniform vec3 uMix[7]; // for each one: how many degrees it turns, richness, brightness
             uniform vec2 uBars; // how much of the height the film bars cover, and their style
             in vec2 vPosition;
             out vec4 outColor;
@@ -429,6 +434,47 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                 return grey + away * (1.0 + most * (1.0 - exp(-more / most)));
             }
 
+            // Where the single colours sit on the colour wheel. The same as in ColourMix.kt.
+            const float HUES[7] = float[7](25.0, 58.0, 95.0, 138.0, 200.0, 255.0, 318.0);
+
+            // Changes some colours and leaves the others alone. It works in Oklab, where a colour that gets richer or
+            // brighter still looks like the same colour. Each one blends smoothly into the next, and greys never change.
+            vec3 mixColours(vec3 c) {
+                const mat3 toCones = mat3(0.4122214708, 0.2119034982, 0.0883024619, 0.5363325363, 0.6806995451, 0.2817188376,
+                    0.0514459929, 0.1073969566, 0.6299787005);
+                const mat3 toLab = mat3(0.2104542553, 1.9779984951, 0.0259040371, 0.7936177850, -2.4285922050, 0.7827717662,
+                    -0.0040720468, 0.4505937099, -0.8086757660);
+                const mat3 fromLab = mat3(1.0, 1.0, 1.0, 0.3963377774, -0.1055613458, -0.0894841775,
+                    0.2158037573, -0.0638541728, -1.2914855480);
+                const mat3 fromCones = mat3(4.0767416621, -1.2684380046, -0.0041960863, -3.3077115913, 2.6097574011, -0.7034186147,
+                    0.2309699292, -0.3413193965, 1.7076147010);
+                vec3 lab = toLab * pow(toCones * pow(c, vec3(2.2)), vec3(1.0 / 3.0));
+                float strong = length(lab.yz);
+                if (strong < 1e-5) return c;
+                float hue = degrees(atan(lab.z, lab.y));
+                vec3 change = vec3(0.0);
+                for (int i = 0; i < 7; i++) {
+                    float away = mod(hue - HUES[i] + 180.0, 360.0) - 180.0;
+                    float gap = away > 0.0 ? mod(HUES[(i + 1) % 7] - HUES[i], 360.0) : mod(HUES[i] - HUES[(i + 6) % 7], 360.0);
+                    change += uMix[i] * smoothstep(0.0, 1.0, 1.0 - abs(away) / gap);
+                }
+                // Pale log needs less colour before it counts as one.
+                float coloured = smoothstep(0.0, uFilm == 2 ? 0.07 : mix(0.035, 0.07, lutOn()), strong);
+                float light = lab.x * (1.0 + change.z * coloured * (change.z > 0.0 ? 0.9 * (1.0 - lab.x) : 0.35));
+                // Pale colours gain the most, so a faint sunset lights up. Dark ones would only show their noise.
+                float rich = change.y < 0.0 ? 1.0 + change.y
+                    : 1.0 + change.y / (1.0 + strong * strong / 0.0064) * clamp(lab.x / 0.35, 0.0, 1.0);
+                float turn = radians(change.x);
+                vec2 ab = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * lab.yz * rich * light / max(lab.x, 1e-4);
+                vec3 cones = fromLab * vec3(light, ab);
+                vec3 rgb = fromCones * (cones * cones * cones);
+                // Colours that a screen can't show get paler, instead of turning into another one.
+                float grey = clamp(dot(rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+                vec3 off = rgb - grey;
+                vec3 room = mix(vec3(grey), vec3(1.0 - grey), step(0.0, off)) / max(abs(off), 1e-6);
+                return pow(max(grey + off * min(1.0, min(room.r, min(room.g, room.b))), 0.0), vec3(1.0 / 2.2));
+            }
+
             vec3 look(sampler3D lut, float size, vec3 low, vec3 high, vec3 color) {
                 if (size == 0.0) return color;
                 vec3 p = clamp((color - low) / (high - low), 0.0, 1.0);
@@ -462,6 +508,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                     if (uAdjust.y > 1.0) color = brighten(color, uAdjust.y);
                     if (uAdjust.z != 0.0) color = contrast(color, uAdjust.z);
                     if (uAdjust.w != 0.0) color = clamp(saturate(color, uAdjust.w), 0.0, 1.0);
+                    if (uMixing != 0.0) color = mixColours(clamp(color, 0.0, 1.0));
                 }
                 if (uBars.x > 0.0) color = filmBars(color); // on the "before" side too
                 outColor = vec4(color, frame.a);

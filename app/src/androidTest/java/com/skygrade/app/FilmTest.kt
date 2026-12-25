@@ -96,7 +96,9 @@ class FilmTest : DeviceTest() {
 
         // Normal video: only the sliders, starting fresh.
         choose(clip, Film.Normal)
-        for (text in listOf("Stabilise", "No gyro data", "LUT library", "No LUT", "Add my own", "Strength")) gone(text)
+        for (text in listOf("Stabilise", "No gyro data", "LUT library", "No LUT", "Add my own")) gone(text)
+        openTab("Colour")
+        gone("Strength")
         assertFalse(vm { it.adjust.value.active })
         for (tool in Film.Normal.tools) { pickTool(tool); find(By.desc("${tool.label} slider")) }
         find(By.text("Trim"))
@@ -112,7 +114,7 @@ class FilmTest : DeviceTest() {
 
         // D-Log is how it always was, and Samsung Log is how it was left.
         choose(clip, Film.DLog)
-        find(By.text("Stabilise")); find(By.text("No gyro data")); find(By.text("Strength"))
+        find(By.text("Stabilise")); find(By.text("No gyro data")); pickTool(Tool.Strength)
         waitUntil("built-in LUTs") { vm { v -> v.luts.value.library.map { it.name } } == listOf("Vibrant", "Vibrant Soft", "Vibrant Golden") }
         setSplit(0f)
         find(By.text("Vibrant")).click()

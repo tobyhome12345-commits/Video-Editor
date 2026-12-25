@@ -259,11 +259,15 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
                 }
                 val hasLuts = state.film.luts != null
                 if (state.hdr) HdrNote(hasLuts)
-                else if (hasLuts) LutBar(luts, vm.previews, landscape, vm::selectLut, importLuts) { libraryOpen = true }
-                if (state.hdr || hasLuts) Spacer(Modifier.height(if (landscape) 4.dp else 10.dp))
+                val lutBar = @Composable { LutBar(luts, vm.previews, landscape, vm::selectLut, importLuts) { libraryOpen = true } }
+                val showLuts = hasLuts && !state.hdr
+                if (showLuts && !landscape) lutBar()
+                if (state.hdr || showLuts && !landscape) Spacer(Modifier.height(if (landscape) 4.dp else 10.dp))
                 AdjustBar(
+                    // There's less height in landscape, so they get a tab there.
+                    lutBar.takeIf { showLuts && landscape },
                     state.film.tools, adjust, luts.active != null, state.hdr, landscape, trim, state.durationMs, bars, vm::setBars,
-                    vm::setAdjust, vm::trimTo, vm::endScrub, vm::resetTrim,
+                    vm::setAdjust, vm::setMix, vm::trimTo, vm::endScrub, vm::resetTrim,
                 ) { adjusting = it }
             }) { scrubbing = it }
         }

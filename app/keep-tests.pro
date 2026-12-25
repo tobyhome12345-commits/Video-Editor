@@ -264,3 +264,6 @@
   float maxOrThrow(java.lang.Iterable);
   float minOrThrow(java.lang.Iterable);
 }
+-keep class kotlin.collections.CollectionsKt__CollectionsKt {
+  kotlin.ranges.IntRange getIndices(java.util.Collection);
+}

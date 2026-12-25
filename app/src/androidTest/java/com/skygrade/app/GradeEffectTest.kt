@@ -9,9 +9,12 @@ import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.BarMove
 import com.skygrade.app.grade.BarSize
 import com.skygrade.app.grade.BarStyle
+import com.skygrade.app.grade.ColourMix
 import com.skygrade.app.grade.CubeLut
 import com.skygrade.app.grade.Film
 import com.skygrade.app.grade.FilmBars
+import com.skygrade.app.grade.Hue
+import com.skygrade.app.grade.HuePart
 import com.skygrade.app.grade.GradeSettings
 import com.skygrade.app.grade.GradeShaderProgram
 import com.skygrade.app.grade.LutFade
@@ -113,6 +116,8 @@ class GradeEffectTest {
             Adjustments(warmth = 1f), Adjustments(warmth = -1f), Adjustments(highlights = -1f), Adjustments(highlights = 0.8f),
             Adjustments(shadows = 1f), Adjustments(shadows = -0.9f), Adjustments(highlights = -1f, shadows = 1f),
             Adjustments(0.8f, -0.6f, 0.2f, 0.3f, 0.4f, -0.5f, 0.6f),
+            *listOf(1f, -1f, 0.4f).map { v -> Adjustments(mix = ColourMix(List(21) { i -> if (i % 2 == 0) v else -v })) }.toTypedArray(),
+            Adjustments(contrast = 0.2f, mix = ColourMix().with(Hue.Green, HuePart.Richness, 0.7f).with(Hue.Blue, HuePart.Brightness, -0.8f)),
         )
         for (film in Film.entries) for (lut in listOf(null, testLut(33))) for (look in looks) {
             settings.film = film

@@ -12,6 +12,7 @@ Colour grading for drone footage and phone videos, right on the phone and fully 
 - [x] Step 4: trim and export
 - [x] Step 5: built-in stabilisation with Gyroflow
 - [x] Animations
+- [x] Sliders for single colours
 - [x] Film bars, and cropping to a film's shape
 - [x] D-Log drone footage, S24 Ultra Log or normal video, each with its own tools
 
@@ -26,6 +27,8 @@ The app asks this after you pick a clip (`grade/Film.kt`). The sliders work diff
 - **D-Log drone footage** has everything: three LUTs made for the Avata 2 (`tools/make_vibrant_luts.py`), the sliders and stabilising.
 - **S24 Ultra Log** comes with four LUTs, made by `tools/make_s24_luts.py` from the curve and colours in [Samsung's white paper](https://developer.samsung.com/mobile/samsung-log-video.html). No stabilising.
 - **Normal video** only has the sliders (without LUT strength) and trim.
+
+All three have sliders for seven single colours (`grade/ColourMix.kt`), which come after everything else and work in Oklab. They start gently, and are tuned to turn a faint sunset golden and for orange and teal.
 
 All three have film bars (`grade/FilmBars.kt`), which the same shader draws on top. The Crop style really makes the saved video wider, in whole blocks of 8 pixels, and the preview shows it with black bars. Clips that are taller than wide get bars as if they were 16:9.
 
