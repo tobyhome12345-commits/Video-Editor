@@ -248,3 +248,12 @@
 -keep class kotlin.coroutines.jvm.internal.SuspendLambda {
   <init>(int, kotlin.coroutines.Continuation);
 }
+-keep class kotlin.collections.CollectionsKt__CollectionsKt {
+  void throwCountOverflow();
+}
+-keep class kotlin.collections.CollectionsKt___CollectionsKt {
+  java.util.List drop(java.lang.Iterable, int);
+}
+-keep class kotlin.text.StringsKt__StringsJVMKt {
+  boolean startsWith$default(java.lang.String, java.lang.String, boolean, int, java.lang.Object);
+}

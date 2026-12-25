@@ -74,7 +74,7 @@ class FilmTest : DeviceTest() {
         assertLook("LUT", original, builtIn("S24 Natural"), Film.SamsungLog)
         vm { it.setAdjust(Tool.Exposure, -0.7f); it.setAdjust(Tool.Contrast, 0.3f); it.setAdjust(Tool.Saturation, 0.4f) }
         assertLook("LUT and sliders", original, builtIn("S24 Natural"), Film.SamsungLog)
-        vm { it.setSplit(0.5f) }
+        setSplit(0.5f)
         shot("62_s24")
         find(By.text("LUT library")).click()
         find(By.text("Made for S24 Ultra Log"))
@@ -96,7 +96,7 @@ class FilmTest : DeviceTest() {
         setSplit(0f)
         vm { it.setAdjust(Tool.Exposure, 0.6f); it.setAdjust(Tool.Contrast, 0.3f); it.setAdjust(Tool.Saturation, 0.5f) }
         assertLook("sliders", original, null, Film.Normal)
-        vm { it.setSplit(0.5f) }
+        setSplit(0.5f)
         shot("64_normal")
         find(By.desc("Close clip")).click()
         find(By.text("Choose from gallery"))
@@ -105,10 +105,11 @@ class FilmTest : DeviceTest() {
         choose(clip, Film.DLog)
         find(By.text("Stabilise")); find(By.text("No gyro data")); find(By.text("Strength"))
         waitUntil("built-in LUTs") { vm { v -> v.luts.value.library.map { it.name } } == listOf("Vibrant", "Vibrant Soft", "Vibrant Golden") }
+        setSplit(0f)
         find(By.text("Vibrant")).click()
         waitUntil("LUT on") { vm { it.luts.value.active?.name } == "Vibrant" }
         assertLook("drone LUT", original, CubeLut.parse(context.assets.open("luts-dlog/SkyGrade-Vibrant.cube")), Film.DLog)
-        vm { it.setSplit(0.5f) }
+        setSplit(0.5f)
         assertFalse(vm { it.adjust.value.active })
         shot("65_dlog")
         find(By.desc("Close clip")).click()
