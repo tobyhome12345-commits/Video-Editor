@@ -1,6 +1,7 @@
 package com.skygrade.app
 
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
@@ -107,6 +108,19 @@ class AdjustTest : DeviceTest() {
         val error = difference(original, picture(), 0.02f, 0.98f) { grade(colour(it), lut, look) }
         assertTrue("on-screen colours are off by $error of 255", error < 3.0)
         shot("22_all_after")
+
+        // The sun in this clip spills its light over the sky around it.
+        fun light(p: Bitmap): Float {
+            var sum = 0f; var n = 0
+            for (y in p.height * 30 / 100 until p.height * 55 / 100 step 6) for (x in p.width * 55 / 100 until p.width * 78 / 100 step 6) { sum += colour(p.getPixel(x, y))[1]; n++ }
+            return sum / n * 255
+        }
+        val dull = light(picture())
+        drag(Tool.Glow, 0.8f)
+        val glowing = light(picture())
+        android.util.Log.i("SkyGradeTest", "GLOW from $dull to $glowing of 255")
+        shot("27_glow")
+        assertTrue("no glow: from $dull to $glowing of 255", glowing > dull + 4)
 
         // The vignette takes the light from the edges, and leaves the middle.
         val bright = picture()
