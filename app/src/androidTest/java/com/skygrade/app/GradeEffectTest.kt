@@ -50,7 +50,10 @@ class GradeEffectTest {
     }
 
     /** Every 10-bit level on x, with the channels running in different directions. */
-    private fun input(x: Int, y: Int) = intArrayOf(x, (x * 7 + y * 300) % 1024, 1023 - x)
+    private fun input(x: Int, y: Int) = intArrayOf(x, (x * 7 + y * rowStep) % 1024, 1023 - x)
+
+    /** How different one row is from the next. */
+    private var rowStep = 300
 
     /** A frame of another size, which may come out smaller. */
     private fun draw(width: Int, height: Int, outHeight: Int): Array<IntArray> {
@@ -172,6 +175,8 @@ class GradeEffectTest {
         val h = 360
         val rows = BarSize.Cinema.rows(w, h)
         val bar = (h - rows) / 2
+        // The GPU reads a touch beside the middle of a pixel, so on a tall frame big steps would leak into the next row.
+        rowStep = 1
         assertEquals(264, rows)
         fun check(what: String, out: Array<IntArray>, y: Int, expected: (Int) -> Float) {
             for (x in 0 until w) for (c in 0..2) assertEquals("$what, x=$x, y=$y", expected(input(x, y)[c]), out[y * w + x][c].toFloat(), 1.5f)

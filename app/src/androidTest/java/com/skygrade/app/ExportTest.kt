@@ -164,6 +164,8 @@ class ExportTest : DeviceTest() {
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         waitUntil("landscape") { device.displayWidth > device.displayHeight }
         find(By.text("Glass")).click()
+        waitUntil("Glass") { vm { it.bars.value.style } == BarStyle.Glass }
+        Thread.sleep(1500)
         shot("37_bars_landscape")
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
         waitUntil("portrait") { device.displayWidth < device.displayHeight }
