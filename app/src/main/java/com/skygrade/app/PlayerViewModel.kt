@@ -74,6 +74,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class PlayerState(
     val uri: Uri? = null,
@@ -777,9 +778,28 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         grade.adjustments = new
     }
 
-    /** While playing, the next frame picks up changes by itself. A paused frame needs a nudge. */
+    private var redrawJob: Job? = null
+    private var redrawAgain = false
+
+    /**
+     * While playing, the next frame picks up changes by itself. A paused frame needs a nudge.
+     *
+     * Only one at a time: when Media3 1.10 is asked again while it's still drawing, it shows the older picture and
+     * holds on to the newer one, so the last change wouldn't be seen.
+     */
     private fun redraw() {
-        if (!player.isPlaying) player.setVideoEffects(VideoFrameProcessor.REDRAW)
+        redrawAgain = true
+        if (redrawJob?.isActive == true) return
+        redrawJob = viewModelScope.launch {
+            while (redrawAgain && !player.isPlaying) {
+                redrawAgain = false
+                val drawn = grade.drawn
+                player.setVideoEffects(VideoFrameProcessor.REDRAW)
+                // The very first frame with a new shader can take seconds. Nothing is drawn when there's no frame yet.
+                withTimeoutOrNull(10_000) { while (grade.drawn == drawn && !player.isPlaying) delay(4) }
+                delay(4)
+            }
+        }
     }
 
     private fun fail(error: ClipError) {
