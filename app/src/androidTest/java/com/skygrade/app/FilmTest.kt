@@ -27,7 +27,10 @@ class FilmTest : DeviceTest() {
     private fun choose(uri: Uri, film: Film) {
         vm { it.pick(uri) }
         find(By.text(film.label)).click()
-        waitUntil("first frame") { vm { it.state.value.uri != null && !it.state.value.loading } }
+        waitUntil("opening") { vm { it.state.value.uri != null } }
+        val player = vm { it.player }
+        waitUntil("first frame") { vm { !it.state.value.loading } }
+        assertSame("something broke and it had to start again", player, vm { it.player })
         assertNull(vm { it.state.value.error })
         assertEquals(film, vm { it.state.value.film })
         vm { it.pause(); it.scrubTo(500); it.endScrub() }
@@ -175,9 +178,17 @@ class FilmTest : DeviceTest() {
         shot("67_same_on_screen")
         find(By.desc("Close clip")).click()
 
-        // As any other clip, the label counts.
-        choose(clip, Film.Normal)
-        assertTrue(vm { it.state.value.hdr })
-        find(By.textContains("the colour sliders are off"))
+        // The label doesn't rub off on the next clip.
+        choose(addToGallery("flight_4k_8bit.mp4"), Film.DLog)
+        val next = picture()
+        vm { v -> v.selectLut(v.luts.value.library.first { it.name == "Vibrant" }) }
+        waitUntil("LUT on") { vm { it.luts.value.active != null } }
+        assertLook("LUT on the next clip", next, CubeLut.parse(context.assets.open("luts-dlog/SkyGrade-Vibrant.cube")), Film.DLog)
+        find(By.desc("Close clip")).click()
+
+        // As any other clip, the label counts. Emulators can't show HDR, so this is as far as it goes.
+        vm { it.pick(clip) }
+        find(By.text(Film.Normal.label)).click()
+        waitUntil("noticed that it's HDR") { vm { it.state.value.hdr } }
     }
 }

@@ -309,6 +309,13 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         forgetGyro()
         settle()
         saved[KEY_URI] = uri
+        // Media3 sets up its colours for the first clip and keeps them. After a clip with wide or HDR colours,
+        // a normal or log one would come out wrong, so that one gets a new player.
+        if (videoFormat?.colorInfo?.colorSpace == C.COLOR_SPACE_BT2020) {
+            trackPosition(false)
+            player.release()
+            player = newPlayer()
+        }
         videoFormat = null
         recoveries = 0
         restarts = 0
