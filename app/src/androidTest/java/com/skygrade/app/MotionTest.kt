@@ -43,8 +43,8 @@ class MotionTest : DeviceTest() {
         }
     }
 
-    private fun touch(action: Int, x: Float, y: Float, down: Long) {
-        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+    private fun touch(action: Int, x: Float, y: Float, down: Long, at: Long = SystemClock.uptimeMillis()) {
+        val event = MotionEvent.obtain(down, at, action, x, y, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
         instrumentation.uiAutomation.injectInputEvent(event, true)
         event.recycle()
     }
@@ -58,11 +58,14 @@ class MotionTest : DeviceTest() {
         touch(MotionEvent.ACTION_UP, toX, y, down)
     }
 
-    private fun doubleTap(x: Float, y: Float) = repeat(2) {
-        val down = SystemClock.uptimeMillis()
-        touch(MotionEvent.ACTION_DOWN, x, y, down)
-        touch(MotionEvent.ACTION_UP, x, y, down)
-        Thread.sleep(60)
+    /** Two quick taps. Each touch waits for the app, so on a slow emulator the clock can't be used for when the finger landed. */
+    private fun doubleTap(x: Float, y: Float) {
+        val first = SystemClock.uptimeMillis()
+        for (down in listOf(first, first + 100)) {
+            Thread.sleep(maxOf(0, down + 20 - SystemClock.uptimeMillis()))
+            touch(MotionEvent.ACTION_DOWN, x, y, down, down)
+            touch(MotionEvent.ACTION_UP, x, y, down, down + 20)
+        }
     }
 
     private fun starter() = Uri.fromFile(File(context.cacheDir, "Starter.cube").apply {
