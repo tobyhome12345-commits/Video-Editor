@@ -120,7 +120,7 @@ private fun ToolRow(
 /** Fades out the sides where there's more to scroll to. */
 private fun Modifier.fadingEnds(scroll: ScrollState) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
     drawContent()
-    val edge = 24.dp.toPx()
+    val edge = 14.dp.toPx()
     fun fade(from: Float, to: Float, more: Int) {
         if (more > 0) drawRect(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 1f - (more / edge).coerceAtMost(1f)), Color.Black), from, to), blendMode = BlendMode.DstIn)
     }

@@ -490,9 +490,6 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 }
             }
             redraw()
-            // On a paused clip, a slow phone can skip a redraw that comes right after another one, so make sure.
-            delay(400)
-            redraw()
         }
     }
 

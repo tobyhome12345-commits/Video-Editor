@@ -87,6 +87,8 @@ class GyroTest : DeviceTest() {
         find(By.textContains("gyro timing"))
         vm { it.setStab(it.stab.value.settings.copy(gyroDelayMs = -35)) }
         waitForPath()
+        // The first steadied frame needs a new shader, which can take an emulator without a graphics card many seconds.
+        waitForPicture("steadied picture") { difference(shaky, it) > 2 }
         Thread.sleep(3000)
         val steady = picture()
         shot("26_stabilised")
