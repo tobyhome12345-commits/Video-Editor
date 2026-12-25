@@ -14,6 +14,7 @@ Colour grading for drone footage and phone videos, right on the phone and fully 
 - [x] Animations
 - [x] Sliders for single colours
 - [x] Vignette
+- [x] Interface laid out for a Galaxy S24 Ultra (384 × 832 dp)
 - [x] Film bars, and cropping to a film's shape
 - [x] D-Log drone footage, S24 Ultra Log or normal video, each with its own tools
 

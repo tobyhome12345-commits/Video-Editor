@@ -1,14 +1,13 @@
 package com.skygrade.app
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -28,43 +27,50 @@ import com.skygrade.app.gyro.Lens
 import com.skygrade.app.gyro.StabSettings
 import kotlin.math.roundToInt
 
-/** One button that steadies the video, and how smooth it should be. */
+/** One button that steadies the video, and how smooth it should be: next to it in landscape, and under it upright. */
 @Composable
 fun StabBar(
-    gyro: GyroInfo?, stab: StabState, modifier: Modifier, onToggle: () -> Unit, onChange: (StabSettings) -> Unit,
+    gyro: GyroInfo?, stab: StabState, landscape: Boolean, onToggle: () -> Unit, onChange: (StabSettings) -> Unit,
     onAdvanced: () -> Unit, onAdjusting: (Boolean) -> Unit,
 ) {
     var why by remember { mutableStateOf(false) }
-    AnimatedContent(gyro?.found, modifier.height(48.dp), { Motion.swap() }, Alignment.CenterStart, "gyro") { found -> Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+    val smoothness = @Composable { modifier: Modifier ->
+        SmoothnessSlider(stab.settings.smoothness, landscape, modifier, { onChange(stab.settings.copy(smoothness = it)) }, onAdjusting)
+    }
+    AnimatedContent(gyro?.found, Modifier.fillMaxSize().padding(horizontal = if (landscape) 24.dp else 20.dp), { Motion.swap() }, Alignment.Center, "gyro") { found ->
         when {
-            found == null -> Text("Checking for gyro data\u2026", color = Mist, fontSize = 14.sp)
-            !found -> {
-                Row(
-                    Modifier.height(44.dp).background(Color(0xFF2A2D32).copy(alpha = 0.5f), CircleShape).clickable { why = true }.padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(painterResource(R.drawable.ic_steady), null, Modifier.size(20.dp), tint = Mist)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Stabilise", color = Mist, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            found == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Checking for gyro data\u2026", color = Mist, fontSize = 14.sp) }
+            !found -> Row(Modifier.fillMaxSize(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_steady), null, Modifier.size(24.dp), tint = Mist)
+                Column(Modifier.weight(1f)) {
+                    Text("No gyro data", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("Stabilise needs it, and this clip has none", color = Mist, fontSize = 13.sp, lineHeight = 17.sp)
                 }
-                Spacer(Modifier.width(12.dp))
-                Text("Needs gyro data, and this clip has none", Modifier.weight(1f), color = Mist, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2)
                 TextButton({ why = true }) { Text("Why?") }
             }
-            else -> {
-                val waiting = stab.busy && stab.result == null
-                Chip("Stabilise", selected = stab.on, busy = waiting, onClick = onToggle, leading = { SteadyIcon(stab.on && !waiting, waiting, it) })
-                Spacer(Modifier.width(10.dp))
-                AnimatedContent(stab.on, Modifier.weight(1f), { Motion.swap() }, Alignment.CenterStart, "smoothness") { on ->
-                    if (on) SmoothnessSlider(stab.settings.smoothness, Modifier.fillMaxWidth(), { onChange(stab.settings.copy(smoothness = it)) }, onAdjusting)
-                    else Text("Tap to smooth out the shakes", Modifier.fillMaxWidth(), color = Mist, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            else -> Column(Modifier.fillMaxSize(), Arrangement.Center) {
+                Row(Modifier.fillMaxWidth().height(48.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                    val waiting = stab.busy && stab.result == null
+                    Chip("Stabilise", selected = stab.on, busy = waiting, onClick = onToggle, leading = { SteadyIcon(stab.on && !waiting, waiting, it) })
+                    AnimatedContent(stab.on, Modifier.weight(1f), { Motion.swap() }, Alignment.CenterStart, "steady") { on ->
+                        if (on && landscape) smoothness(Modifier.fillMaxWidth())
+                        else Column(Modifier.fillMaxWidth()) {
+                            Text("Gyro data found", color = Color.White, fontSize = 14.sp, maxLines = 1)
+                            Text(if (on) "Steadying your clip" else "Smooth out the shakes", color = Mist, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    IconButton(onAdvanced, Modifier.size(44.dp)) {
+                        Icon(painterResource(R.drawable.ic_tune), "Advanced", Modifier.size(22.dp), tint = Quiet)
+                    }
                 }
-                IconButton(onAdvanced, Modifier.size(44.dp)) {
-                    Icon(painterResource(R.drawable.ic_tune), "Advanced", Modifier.size(22.dp), tint = Color.White)
-                }
+                if (!landscape) AnimatedVisibility(stab.on) { Column {
+                    smoothness(Modifier.fillMaxWidth().padding(top = 4.dp))
+                    if (stab.result?.aligned == false && stab.settings.gyroDelayMs == 0)
+                        Text("Looks shakier? This camera needs its gyro timing set in Advanced.", color = Mist, fontSize = 12.sp, lineHeight = 16.sp)
+                } }
             }
         }
-    } }
+    }
     if (why) NoGyroDialog(gyro?.problem) { why = false }
 }
 
@@ -77,16 +83,17 @@ fun StabProblemDialog(text: String, onClose: () -> Unit) = AlertDialog(
 )
 
 @Composable
-private fun SmoothnessSlider(value: Float, modifier: Modifier, onChange: (Float) -> Unit, onAdjusting: (Boolean) -> Unit) {
+private fun SmoothnessSlider(value: Float, landscape: Boolean, modifier: Modifier, onChange: (Float) -> Unit, onAdjusting: (Boolean) -> Unit) {
     val text = "${(value * 100).roundToInt()}%"
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (!landscape) Text("Smooth", Modifier.padding(end = 12.dp), color = Mist, fontSize = 13.sp)
         ValueSlider(
             "Smoothness", value, 0f..1f, StabSettings().smoothness, text, { (it * 100).roundToInt() / 100f },
             rememberSmoothReset(value, onChange), Modifier.weight(1f), fillFrom = 0f, marked = false, onChange, onAdjusting,
         )
-        Column(Modifier.width(58.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.width(56.dp), horizontalAlignment = if (landscape) Alignment.CenterHorizontally else Alignment.End) {
             Text(text, color = Color.White, style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
-            Text("Smooth", color = Mist, fontSize = 11.sp)
+            if (landscape) Text("Smooth", color = Mist, fontSize = 11.sp)
         }
     }
 }

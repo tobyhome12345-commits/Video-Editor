@@ -13,7 +13,6 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -114,47 +113,54 @@ fun AppScreen(vm: PlayerViewModel) {
 private enum class Page { Home, Credits, Choose }
 
 /** The warm glow at the bottom that the home screen and the ones around it share. */
-val Dusk = Brush.verticalGradient(0f to Ink, 0.55f to Color(0xFF10191D), 0.8f to Color(0xFF33251D), 1f to Color(0xFF6B3F22))
+val Dusk = Brush.verticalGradient(0f to Ink, 0.5f to Color(0xFF0C1114), 0.8f to Color(0xFF181412), 1f to Color(0xFF2B1D14))
 
 @Composable
 private fun HomeScreen(onGallery: () -> Unit, onFiles: () -> Unit, onCredits: () -> Unit) {
     val galleryTouch = remember { MutableInteractionSource() }
     val filesTouch = remember { MutableInteractionSource() }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Dusk)
-            .safeDrawingPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(28.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Image(painterResource(R.drawable.ic_logo), null, Modifier.size(150.dp))
-        Text("SkyGrade", fontSize = 38.sp, fontWeight = FontWeight.Light, letterSpacing = 1.sp, color = Color.White)
-        Spacer(Modifier.height(8.dp))
-        Text("Bring your footage to life", fontSize = 16.sp, color = Mist, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(44.dp))
-        val wide = Modifier.widthIn(max = 420.dp).fillMaxWidth().height(58.dp)
-        Button(
-            onGallery, wide.pressable(galleryTouch, 0.97f),
-            shape = RoundedCornerShape(18.dp), interactionSource = galleryTouch,
-        ) { ButtonLabel(R.drawable.ic_gallery, "Choose from gallery") }
-        Spacer(Modifier.height(12.dp))
-        FilledTonalButton(
-            onFiles, wide.pressable(filesTouch, 0.97f),
-            shape = RoundedCornerShape(18.dp), interactionSource = filesTouch,
-            colors = ButtonDefaults.filledTonalButtonColors(Color.White.copy(alpha = 0.1f), Color.White),
-        ) { ButtonLabel(R.drawable.ic_folder, "Browse files") }
-        Spacer(Modifier.height(20.dp))
-        Text("Your original video is never changed", fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f))
-        Spacer(Modifier.height(28.dp))
-        TextButton(onCredits) {
-            Text("Credits and licences", fontSize = 13.sp, color = Color.White.copy(alpha = 0.8f))
+    val name = @Composable { modifier: Modifier ->
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(painterResource(R.drawable.ic_logo), null, Modifier.size(132.dp))
+            Text("SkyGrade", fontSize = 36.sp, fontWeight = FontWeight.Light, letterSpacing = 1.sp, color = Color.White)
+            Spacer(Modifier.height(6.dp))
+            Text("Bring your footage to life", fontSize = 15.sp, color = Mist, textAlign = TextAlign.Center)
         }
-        Text("Stabilising by Gyroflow. Free software under GPLv3, with no warranty.",
-            fontSize = 11.sp, lineHeight = 16.sp, color = Color.White.copy(alpha = 0.55f), textAlign = TextAlign.Center)
     }
+    val buttons = @Composable { modifier: Modifier ->
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            val wide = Modifier.widthIn(max = 420.dp).fillMaxWidth().height(60.dp)
+            Button(
+                onGallery, wide.pressable(galleryTouch, 0.97f),
+                shape = RoundedCornerShape(20.dp), interactionSource = galleryTouch,
+            ) { ButtonLabel(R.drawable.ic_gallery, "Choose from gallery") }
+            Spacer(Modifier.height(12.dp))
+            FilledTonalButton(
+                onFiles, wide.pressable(filesTouch, 0.97f),
+                shape = RoundedCornerShape(20.dp), interactionSource = filesTouch,
+                colors = ButtonDefaults.filledTonalButtonColors(Color.White.copy(alpha = 0.08f), Color.White),
+            ) { ButtonLabel(R.drawable.ic_folder, "Browse files") }
+            Spacer(Modifier.height(18.dp))
+            Text("Your original video is never changed", fontSize = 13.sp, color = Mist)
+            Spacer(Modifier.height(10.dp))
+            TextButton(onCredits) { Text("Credits and licences", fontSize = 12.sp, color = Mist) }
+            Text("Stabilising by Gyroflow\nFree software under GPLv3, with no warranty",
+                fontSize = 10.sp, lineHeight = 14.sp, color = Color.White.copy(alpha = 0.5f), textAlign = TextAlign.Center)
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Dusk).safeDrawingPadding()) { BoxWithConstraints {
+        // Scrolls when it doesn't fit.
+        val whole = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
+        if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) Row(whole.padding(24.dp), Arrangement.spacedBy(24.dp), Alignment.CenterVertically) {
+            name(Modifier.weight(1f))
+            buttons(Modifier.weight(1f))
+        } else Column(whole.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 12.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
+            Spacer(Modifier)
+            name(Modifier)
+            // At the bottom, where your thumb is.
+            buttons(Modifier.padding(top = 24.dp))
+        }
+    } }
 }
 
 @Composable
@@ -187,9 +193,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
     val stab by vm.stab.collectAsStateWithLifecycle()
     var advancedOpen by remember { mutableStateOf(false) }
     val busy = scrubbing || comparing || adjusting || libraryOpen || export != null || advancedOpen || stab.choosingLens
-    val stabBar = @Composable { modifier: Modifier ->
-        StabBar(state.gyro, stab, modifier, vm::toggleStabilise, vm::setStab, { advancedOpen = true }) { adjusting = it }
-    }
+    val stabBar = @Composable { StabBar(state.gyro, stab, landscape, vm::toggleStabilise, vm::setStab, { advancedOpen = true }) { adjusting = it } }
 
     // How much room the bars take. Kept while they're hidden, so the picture doesn't jump.
     var topBar by remember(landscape) { mutableIntStateOf(0) }
@@ -241,31 +245,18 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
         // There's no room for both the title and an error card in landscape.
         val showTitle = showControls && !(landscape && state.error != null)
         AnimatedVisibility(showTitle, Modifier.align(Alignment.TopCenter).onSizeChanged { if (it.height > 0) topBar = it.height }, enter = Motion.fromTop, exit = Motion.toTop) {
-            // There's more room up here in landscape.
-            TopBar(state, vm::close, vm::startExport) { if (landscape && state.film.gyro) stabBar(Modifier.width(430.dp)) }
+            TopBar(state, vm::close, vm::startExport)
         }
         AnimatedVisibility(
             showControls && state.error == null,
             Modifier.align(Alignment.BottomCenter).onSizeChanged { if (it.height > 0) bottomBar = it.height }, enter = Motion.fromBottom, exit = Motion.toBottom,
         ) {
             Transport(vm, state, landscape, {
-                if (!landscape && state.film.gyro) {
-                    stabBar(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp))
-                    if (stab.on && stab.result?.aligned == false && stab.settings.gyroDelayMs == 0) Text(
-                        "Looks shakier? This camera needs its gyro timing set in Advanced.",
-                        Modifier.fillMaxWidth().padding(horizontal = 24.dp), color = Mist, fontSize = 13.sp,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                }
                 val hasLuts = state.film.luts != null
                 if (state.hdr) HdrNote(hasLuts)
                 val lutBar = @Composable { LutBar(luts, vm.previews, landscape, vm::selectLut, importLuts) { libraryOpen = true } }
-                val showLuts = hasLuts && !state.hdr
-                if (showLuts && !landscape) lutBar()
-                if (state.hdr || showLuts && !landscape) Spacer(Modifier.height(if (landscape) 4.dp else 10.dp))
                 AdjustBar(
-                    // There's less height in landscape, so they get a tab there.
-                    lutBar.takeIf { showLuts && landscape },
+                    stabBar.takeIf { state.film.gyro }, stab.on, lutBar.takeIf { hasLuts && !state.hdr },
                     state.film.tools, adjust, luts.active != null, state.hdr, landscape, trim, state.durationMs, bars, vm::setBars,
                     vm::setAdjust, vm::setMix, vm::trimTo, vm::endScrub, vm::resetTrim,
                 ) { adjusting = it }
@@ -318,11 +309,11 @@ private fun Poster(still: Bitmap, origin: Rect, ready: Boolean, onGone: () -> Un
     )
 }
 
-/** How far to move a centred picture so the bars don't cover it, or cover as little as possible. */
+/** How far to move a centred picture so the bars don't cover it. One that's too tall starts right under the top bar. */
 private fun clearOfBars(picture: Int, screen: Int, top: Int, bottom: Int): Int {
     val centred = (screen - picture) / 2
     val room = screen - top - bottom
-    return (if (picture <= room) top + (room - picture) / 2 else minOf(centred, top)) - centred
+    return (if (picture <= room) top + (room - picture) / 2 else minOf(screen - picture, top)) - centred
 }
 
 @Composable
@@ -351,32 +342,26 @@ private val barInsets
     @Composable get() = WindowInsets.safeDrawing
 
 @Composable
-private fun TopBar(state: PlayerState, onClose: () -> Unit, onExport: () -> Unit, middle: @Composable () -> Unit) {
+private fun TopBar(state: PlayerState, onClose: () -> Unit, onExport: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
+            .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.75f), 0.65f to Color.Black.copy(alpha = 0.55f), 1f to Color.Transparent))
             .windowInsetsPadding(barInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(start = 8.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+            .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClose) { Icon(painterResource(R.drawable.ic_back), "Close clip", tint = Color.White) }
-        Spacer(Modifier.width(4.dp))
         Column(Modifier.weight(1f)) {
-            Text(state.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            // These keep their place while they're empty, so the picture under them doesn't shift.
-            Text(state.details, color = Mist, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (state.error == null && !state.film.gyro) Text(state.film.label, color = Mist, fontSize = 13.sp)
-            else if (state.error == null) Crossfade(state.gyro?.found, animationSpec = Motion.medium(), label = "gyro") { found ->
-                Text(when (found) { null -> ""; true -> "Gyro data found"; false -> "No gyro data" }, color = if (found == true) Amber else Mist, fontSize = 13.sp)
-            }
+            Text(state.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Keeps its place while it's empty, so the picture under it doesn't shift. Closer together, so all of it fits.
+            Text(state.details.replace("  ·  ", " · "), color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (state.error == null) middle()
         AnimatedVisibility(state.error == null && !state.loading, enter = Motion.popIn, exit = Motion.popOut) {
             val touch = remember { MutableInteractionSource() }
-            Button(onExport, Modifier.padding(start = 12.dp).height(44.dp).pressable(touch),
-                contentPadding = PaddingValues(horizontal = 20.dp), interactionSource = touch) {
-                Text("Export", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Button(onExport, Modifier.padding(start = 10.dp).height(40.dp).pressable(touch),
+                contentPadding = PaddingValues(horizontal = 18.dp), interactionSource = touch) {
+                Text("Export", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -391,14 +376,13 @@ private fun Transport(
     Column(
         Modifier
             .fillMaxWidth()
-            // In landscape there's always video behind the controls, so it gets dark sooner to keep them readable.
-            .background(Brush.verticalGradient(0f to Color.Transparent, (if (landscape) 0.3f else 0.5f) to Color.Black.copy(alpha = if (landscape) 0.6f else 0.4f), 1f to Color.Black.copy(alpha = 0.8f)))
+            // There can be video behind the controls, so it gets dark soon to keep them readable.
+            .background(Brush.verticalGradient(0f to Color.Transparent, (if (landscape) 0.3f else 0.2f) to Color.Black.copy(alpha = 0.6f), 1f to Color.Black.copy(alpha = 0.85f)))
             .windowInsetsPadding(barInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-            .padding(top = 24.dp, bottom = if (landscape) 4.dp else 12.dp),
+            .padding(top = 24.dp, bottom = if (landscape) 2.dp else 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        look()
-        val time = TextStyle(fontSize = 14.sp, fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium)
+        val time = TextStyle(fontSize = 13.sp, fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium)
         val scrubBar = @Composable { modifier: Modifier ->
             ScrubBar(
                 position, state.durationMs, trim, modifier,
@@ -406,22 +390,25 @@ private fun Transport(
                 onDone = { vm.endScrub(); onScrubbing(false) },
             )
         }
+        // Right under the picture, well away from the slider that changes it.
         if (landscape) Row(
             // One row, because height is precious here.
             Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
         ) {
-            PlayButton(state, 48.dp, vm::togglePlay)
+            PlayButton(state, 44.dp, vm::togglePlay)
             Text(formatTimeExact(position), color = Color.White, style = time)
             scrubBar(Modifier.weight(1f))
             Text(formatTime(state.durationMs), color = Mist, style = time)
         } else {
-            scrubBar(Modifier.padding(horizontal = 24.dp))
+            scrubBar(Modifier.padding(horizontal = 20.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(formatTimeExact(position), Modifier.weight(1f), color = Color.White, style = time)
-                PlayButton(state, 60.dp, vm::togglePlay)
+                PlayButton(state, 52.dp, vm::togglePlay)
                 Text(formatTime(state.durationMs), Modifier.weight(1f), color = Mist, style = time, textAlign = TextAlign.End)
             }
+            Spacer(Modifier.height(16.dp))
         }
+        look()
     }
 }
 
@@ -447,7 +434,7 @@ private fun ScrubBar(position: Long, duration: Long, trim: Trim?, modifier: Modi
             contentDescription = "Scrub bar"
             stateDescription = "${formatTime(position)} of ${formatTime(duration)}"
         },
-        thumb = { Box(Modifier.size(20.dp).background(Amber, CircleShape)) },
+        thumb = { Box(Modifier.size(18.dp).background(Color.White, CircleShape)) },
         track = {
             Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).drawBehind {
                 fun part(from: Float, to: Float, color: Color) {
@@ -458,7 +445,7 @@ private fun ScrubBar(position: Long, duration: Long, trim: Trim?, modifier: Modi
                 val end = if (trim == null || duration <= 0) 1f else trim.end.toFloat() / duration
                 part(0f, 1f, Color.White.copy(alpha = 0.1f))
                 part(start, end, Color.White.copy(alpha = 0.2f))
-                part(start, it.value.coerceAtMost(end), Amber)
+                part(start, it.value.coerceAtMost(end), Color.White.copy(alpha = 0.85f))
             })
         },
     )

@@ -23,6 +23,8 @@ case "$suite-$amount" in
   play-all) tests="$pkg.PlaybackTest" ;;
   *) echo "Unknown suite: $suite-$amount"; exit 2 ;;
 esac
+# The same size as the Galaxy S24 Ultra this app is made for: its 1440 x 3120 screen, at the scale it comes with.
+adb shell wm density 600
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 # Android's one-time "Viewing full screen" tip would cover the app.

@@ -144,6 +144,8 @@ class MotionTest : DeviceTest() {
         assertEquals(0.3f, model.split.value, 0.05f)
 
         // The number pops up, and a double tap glides back to zero.
+        openTab("Light")
+        Thread.sleep(2000)
         val bar = find(By.desc("Exposure slider")).visibleBounds
         holding(bar.exactCenterX(), bar.left + bar.width() * 0.72f, bar.exactCenterY()) {
             Thread.sleep(2500)
@@ -155,12 +157,14 @@ class MotionTest : DeviceTest() {
         waitUntil("reset") { model.adjust.value.exposure == 0f }
         assertTrue("jumped instead of gliding: $way", way.any { it > 0.05f && it < 1.9f })
 
+        openTab("LUTs")
         find(By.text("LUT library")).click()
         burst("48_sheet", 4)
         find(By.text("Import LUTs"))
         device.pressBack()
         waitUntil("sheet closed") { device.findObject(By.text("Import LUTs")) == null }
 
+        openTab("Steady")
         find(By.text("Stabilise")).click()
         val lens = By.textContains("HERO6 Black 1080p")
         find(lens, 60_000)
@@ -201,8 +205,10 @@ class MotionTest : DeviceTest() {
         Thread.sleep(1500)
         assertEquals("the line must not sweep", 0.5f, vm { it.split.value })
         vm { it.setAdjust(Tool.Exposure, 2f) }
+        openTab("Light")
         find(By.desc("Reset exposure")).click()
         waitUntil("reset") { vm { it.adjust.value.exposure } == 0f }
+        openTab("LUTs")
         find(By.text("LUT library")).click()
         find(By.text("Import LUTs"))
         device.pressBack()

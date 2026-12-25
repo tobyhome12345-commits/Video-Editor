@@ -50,24 +50,25 @@ fun ChooseScreen(clip: PickedClip, onBack: () -> Unit, onChoose: (Film, Rect) ->
         }
     }
     val choices = @Composable { modifier: Modifier ->
-        Column(modifier, Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
-            Text("What did you film this with?", Modifier.padding(bottom = 6.dp), color = Color.White, fontSize = 22.sp,
+        Column(modifier, Arrangement.spacedBy(if (landscape) 8.dp else 12.dp), Alignment.CenterHorizontally) {
+            Text("What did you film this with?", Modifier.padding(bottom = 6.dp), color = Color.White, fontSize = if (landscape) 18.sp else 22.sp,
                 fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
-            for (film in Film.entries) FilmCard(film) { onChoose(film, pictureAt) }
+            for (film in Film.entries) FilmCard(film, slim = landscape) { onChoose(film, pictureAt) }
         }
     }
     Box(Modifier.fillMaxSize().background(Dusk).safeDrawingPadding()) {
-        // In the middle when it fits, and scrolling when it doesn't.
+        // Scrolls when it doesn't fit.
         BoxWithConstraints {
             // Landscape has room for the back button next to the picture.
-            val around = if (landscape) PaddingValues(start = 60.dp, end = 28.dp, top = 12.dp, bottom = 12.dp) else PaddingValues(start = 28.dp, end = 28.dp, top = 56.dp, bottom = 28.dp)
+            val around = if (landscape) PaddingValues(start = 60.dp, end = 28.dp, top = 4.dp, bottom = 4.dp) else PaddingValues(start = 24.dp, end = 24.dp, top = 64.dp, bottom = 20.dp)
             val whole = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(around)
             if (landscape) Row(whole, Arrangement.spacedBy(28.dp), Alignment.CenterVertically) {
                 picture(Modifier.weight(0.8f))
                 choices(Modifier.weight(1f))
-            } else Column(whole, Arrangement.spacedBy(28.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+            } else Column(whole, Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
                 picture(Modifier)
-                choices(Modifier)
+                // At the bottom, where your thumb is.
+                choices(Modifier.padding(top = 24.dp))
             }
         }
         IconButton(onBack, Modifier.padding(start = 8.dp, top = 8.dp)) { Icon(painterResource(R.drawable.ic_back), "Back", tint = Color.White) }
@@ -75,15 +76,15 @@ fun ChooseScreen(clip: PickedClip, onBack: () -> Unit, onChoose: (Film, Rect) ->
 }
 
 @Composable
-private fun FilmCard(film: Film, onClick: () -> Unit) {
+private fun FilmCard(film: Film, slim: Boolean, onClick: () -> Unit) {
     val touch = remember { MutableInteractionSource() }
     Row(
-        Modifier.widthIn(max = 420.dp).fillMaxWidth().pressable(touch, 0.97f).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.1f))
-            .clickable(touch, ripple(), role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 14.dp),
+        Modifier.widthIn(max = 420.dp).fillMaxWidth().pressable(touch, 0.97f).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.08f))
+            .clickable(touch, ripple(), role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = if (slim) 9.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val icon = when (film) { Film.DLog -> R.drawable.ic_drone; Film.SamsungLog -> R.drawable.ic_phone; Film.Normal -> R.drawable.ic_video }
-        Icon(painterResource(icon), null, Modifier.size(30.dp), tint = Amber)
+        Icon(painterResource(icon), null, Modifier.size(28.dp), tint = Quiet)
         Spacer(Modifier.width(18.dp))
         Column {
             Text(film.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium)

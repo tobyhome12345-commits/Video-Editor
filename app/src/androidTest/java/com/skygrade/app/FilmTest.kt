@@ -70,7 +70,7 @@ class FilmTest : DeviceTest() {
 
         // Samsung Log: its own LUTs, ready to use, and nothing about gyro data.
         choose(clip, Film.SamsungLog)
-        gone("Stabilise"); gone("No gyro data")
+        gone("Steady"); gone("Stabilise")
         waitUntil("built-in LUTs") { vm { v -> v.luts.value.library.map { it.name } } == listOf("S24 Natural", "S24 Vibrant", "S24 Soft", "S24 Golden") }
         setSplit(0f)
         val original = picture()
@@ -96,7 +96,7 @@ class FilmTest : DeviceTest() {
 
         // Normal video: only the sliders, starting fresh.
         choose(clip, Film.Normal)
-        for (text in listOf("Stabilise", "No gyro data", "LUT library", "No LUT", "Add my own")) gone(text)
+        for (text in listOf("Steady", "LUTs", "LUT library", "No LUT", "Add my own")) gone(text)
         openTab("Colour")
         gone("Strength")
         assertFalse(vm { it.adjust.value.active })
@@ -114,7 +114,7 @@ class FilmTest : DeviceTest() {
 
         // D-Log is how it always was, and Samsung Log is how it was left.
         choose(clip, Film.DLog)
-        find(By.text("Stabilise")); find(By.text("No gyro data")); pickTool(Tool.Strength)
+        openTab("Steady"); find(By.text("No gyro data")); pickTool(Tool.Strength); openTab("LUTs")
         waitUntil("built-in LUTs") { vm { v -> v.luts.value.library.map { it.name } } == listOf("Vibrant", "Vibrant Soft", "Vibrant Golden") }
         setSplit(0f)
         find(By.text("Vibrant")).click()

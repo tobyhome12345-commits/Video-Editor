@@ -32,6 +32,7 @@ class GyroTest : DeviceTest() {
         assertTrue("The camera never moved", info.chart.maxOf { abs(it[1]) } > 0.1)
 
         openAndWait(real)
+        openTab("Steady")
         find(By.text("Gyro data found"))
         shot("21_gyro_found")
         assertEquals("The original changed", before, hash(real))
@@ -76,6 +77,7 @@ class GyroTest : DeviceTest() {
         shot("24_before_stabilise")
 
         // This camera isn't one that says which lens it used, so the app has to ask, once.
+        openTab("Steady")
         find(By.text("Stabilise")).click()
         find(By.text("Which lens was this filmed with?"))
         val lens = By.textContains("HERO6 Black 1080p")
@@ -136,6 +138,7 @@ class GyroTest : DeviceTest() {
         openAndWait(source)
         waitForPath()
         assertEquals(0.8f, vm { it.stab.value.settings.smoothness }, 0.001f)
+        openTab("Steady")
         find(By.text("80%"))
     }
 

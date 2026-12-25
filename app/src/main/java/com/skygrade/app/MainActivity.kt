@@ -14,6 +14,10 @@ val Ink = Color(0xFF08090B)
 val Panel = Color(0xFF15171B)
 val Amber = Color(0xFFFFB267)
 val Mist = Color(0xFF9BA3AB)
+/** For things you can tap that aren't picked right now. */
+val Quiet = Color(0xFFB9BFC5)
+/** Behind buttons, dark enough to read over a bright video. */
+val Tile = Color(0xD924272B)
 
 class MainActivity : ComponentActivity() {
     val viewModel: PlayerViewModel by viewModels()

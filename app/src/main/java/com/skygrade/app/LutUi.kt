@@ -50,6 +50,9 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -169,12 +172,12 @@ fun LutBar(
         // In the middle, so the looks on both sides peek out.
         if (!whole) list.animateScrollToItem(index, (view.visibleItemsInfo[0].size - view.viewportEndOffset) / 2)
     }
-    Row(Modifier.fillMaxWidth().padding(start = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = if (landscape) 24.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
         // Stays put while the looks scroll, so the library is always one tap away.
         TileButton("LUT library", R.drawable.ic_library, luts.busy, landscape, onLibrary)
         LazyRow(
             Modifier.weight(1f), list,
-            contentPadding = PaddingValues(start = 8.dp, end = 24.dp),
+            contentPadding = PaddingValues(start = 8.dp, end = if (landscape) 24.dp else 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -190,37 +193,40 @@ fun LutBar(
 private fun TileButton(text: String, icon: Int, busy: Boolean, landscape: Boolean, onClick: () -> Unit) {
     val touch = remember { MutableInteractionSource() }
     Column(
-        Modifier.height(if (landscape) 62.dp else 80.dp).pressable(touch).clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF2A2D32).copy(alpha = 0.85f))
+        (if (landscape) Modifier.height(62.dp) else Modifier.size(56.dp, CardHeight)).pressable(touch).clip(RoundedCornerShape(14.dp))
+            .background(Tile)
             .clickable(touch, ripple(), enabled = !busy, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp),
-        Arrangement.spacedBy(if (landscape) 2.dp else 6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+            .padding(horizontal = if (landscape) 8.dp else 4.dp),
+        Arrangement.spacedBy(if (landscape) 2.dp else 8.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
         if (busy) CircularProgressIndicator(Modifier.size(24.dp).padding(2.dp), color = Amber, strokeWidth = 2.dp)
-        else Icon(painterResource(icon), null, Modifier.size(24.dp), tint = Color.White)
-        Text(text, color = Color.White, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        else Icon(painterResource(icon), null, Modifier.size(24.dp), tint = Quiet)
+        Text(text, color = Quiet, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = if (landscape) 1 else 2)
     }
 }
 
-/** A look to pick, with small pictures of what it does. */
+/** So four looks fit next to the library button on a phone held upright, with a bit of the next one peeking out. */
+private val CardHeight = 142.dp
+private val CardWidth = 64.dp
+
+/** A look to pick, with small pictures of what it does. Upright they're on top of each other, so more looks fit side by side. */
 @Composable
 private fun LutCard(name: String, lut: LutEntry?, previews: LutPreviews, landscape: Boolean, selected: Boolean, onClick: () -> Unit) {
-    val text by animateColorAsState(if (selected) Ink else Color.White, Motion.quick(), label = "text")
-    // The highlight springs out from the pictures, and gives the whole card a little bounce when it lands.
+    val text by animateColorAsState(if (selected) Color.White else Quiet, Motion.quick(), label = "text")
+    // The outline springs in, and gives the whole card a little bounce when it lands.
     val picked = animateFloatAsState(if (selected) 1f else 0f, Motion.bouncy(), label = "picked")
     val touch = remember { MutableInteractionSource() }
     Column(
-        Modifier.width(52.dp * LutPreviews.SCENES + 6.dp).pressable(touch).graphicsLayer {
+        (if (landscape) Modifier.width(52.dp * LutPreviews.SCENES + 6.dp) else Modifier.size(CardWidth, CardHeight)).pressable(touch).graphicsLayer {
             val bounce = 1f + 0.5f * (picked.value - 1f).coerceAtLeast(0f)
             scaleX = bounce; scaleY = bounce
         }.clip(RoundedCornerShape(14.dp)).drawBehind {
-            drawRect(Color(0xFF2A2D32).copy(alpha = 0.85f))
+            drawRect(Tile)
+        }.drawWithContent {
+            drawContent()
             val part = picked.value.coerceIn(0f, 1f)
-            if (part > 0f) {
-                val filled = Size(size.width * (0.8f + 0.2f * part), size.height * (0.8f + 0.2f * part))
-                drawRoundRect(Amber, Offset((size.width - filled.width) / 2, (size.height - filled.height) / 2), filled,
-                    CornerRadius(14.dp.toPx()), alpha = part)
-            }
+            val line = 2.dp.toPx()
+            if (part > 0f) drawRoundRect(Color.White, Offset(line / 2, line / 2), Size(size.width - line, size.height - line), CornerRadius(13.dp.toPx()), Stroke(line), alpha = part)
         }
             .clickable(touch, ripple(), role = Role.Button, onClick = onClick)
             .semantics { this.selected = selected }
@@ -228,29 +234,33 @@ private fun LutCard(name: String, lut: LutEntry?, previews: LutPreviews, landsca
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Slimmer in landscape, where it covers the video.
-        LutScenes(lut, previews, Modifier.fillMaxWidth().height(if (landscape) 34.dp else 52.dp).clip(RoundedCornerShape(11.dp)))
-        Text(
+        LutScenes(lut, previews, Modifier.fillMaxWidth().height(if (landscape) 34.dp else 102.dp).clip(RoundedCornerShape(11.dp)), stacked = !landscape)
+        // Names from the same pack often only differ at the end, so that part always shows.
+        if (landscape) Text(
             name, Modifier.padding(horizontal = 3.dp, vertical = 3.dp), color = text, fontSize = 12.sp, lineHeight = 16.sp,
-            // Names from the same pack often only differ at the end.
             fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
-        )
+        ) else Box(Modifier.fillMaxSize(), Alignment.Center) { Text(
+            if (name.length > 20) name.take(8) + "\u2026" + name.takeLast(9) else name, color = text, fontSize = 11.sp, lineHeight = 14.sp,
+            fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 2,
+        ) }
     }
 }
 
 /** The example photos with this LUT on them, or as they came out of the camera for null. */
 @Composable
-private fun LutScenes(lut: LutEntry?, previews: LutPreviews, modifier: Modifier, gap: Dp = 0.dp, corner: Dp = 0.dp) {
+private fun LutScenes(lut: LutEntry?, previews: LutPreviews, modifier: Modifier, gap: Dp = 0.dp, corner: Dp = 0.dp, stacked: Boolean = false) {
     val picture by produceState(previews.readyNow(lut)?.asImageBitmap(), lut?.id) { value = previews.load(lut)?.asImageBitmap() }
     // Fades in when it had to be made first. One that's ready is just there, so scrolling stays calm.
     val shown = animateFloatAsState(if (picture == null) 0f else 1f, Motion.medium(), label = "preview")
     Canvas(modifier) {
         val count = LutPreviews.SCENES
-        val cell = Size((size.width - gap.toPx() * (count - 1)) / count, size.height)
+        val cell = if (stacked) Size(size.width, size.height / count) else Size((size.width - gap.toPx() * (count - 1)) / count, size.height)
         for (n in 0 until count) {
-            val left = n * (cell.width + gap.toPx())
-            val place = Path().apply { addRoundRect(RoundRect(Rect(Offset(left, 0f), cell), CornerRadius(corner.toPx()))) }
+            val left = if (stacked) 0f else n * (cell.width + gap.toPx())
+            val top = if (stacked) n * cell.height else 0f
+            val place = Path().apply { addRoundRect(RoundRect(Rect(Offset(left, top), cell), CornerRadius(corner.toPx()))) }
             clipPath(place) {
-                drawRect(Color.White.copy(alpha = 0.06f), Offset(left, 0f), cell)
+                drawRect(Color.White.copy(alpha = 0.06f), Offset(left, top), cell)
                 val image = picture ?: return@clipPath
                 // The middle of the photo, as much as fits this shape.
                 val photo = image.width / count
@@ -258,9 +268,10 @@ private fun LutScenes(lut: LutEntry?, previews: LutPreviews, modifier: Modifier,
                 val cut = IntSize((cell.width * scale).toInt(), (cell.height * scale).toInt())
                 // Rounded outwards, so no thin line shows between two photos.
                 val from = floor(left).toInt()
+                val above = floor(top).toInt()
                 drawImage(
                     image, IntOffset(n * photo + (photo - cut.width) / 2, (image.height - cut.height) / 2), cut,
-                    IntOffset(from, 0), IntSize(ceil(left + cell.width).toInt() - from, ceil(cell.height).toInt()),
+                    IntOffset(from, above), IntSize(ceil(left + cell.width).toInt() - from, ceil(top + cell.height).toInt() - above),
                     alpha = shown.value, filterQuality = FilterQuality.Medium,
                 )
             }
@@ -274,7 +285,7 @@ fun Chip(
     text: String, icon: Int? = null, selected: Boolean = false, busy: Boolean = false,
     leading: (@Composable (tint: Color) -> Unit)? = null, onClick: () -> Unit,
 ) {
-    val content by animateColorAsState(if (selected) Ink else Color.White, Motion.quick(), label = "text")
+    val content by animateColorAsState(if (selected) Amber else Color.White, Motion.quick(), label = "text")
     // The highlight springs out from the middle, and gives the whole chip a little bounce when it lands.
     val picked = animateFloatAsState(if (selected) 1f else 0f, Motion.bouncy(), label = "picked")
     val touch = remember { MutableInteractionSource() }
@@ -283,12 +294,12 @@ fun Chip(
             val bounce = 1f + 0.5f * (picked.value - 1f).coerceAtLeast(0f)
             scaleX = bounce; scaleY = bounce
         }.clip(CircleShape).drawBehind {
-            drawRect(Color(0xFF2A2D32).copy(alpha = 0.85f))
+            drawRect(Tile)
             val part = picked.value.coerceIn(0f, 1f)
             if (part > 0f) {
                 val filled = Size(size.width * (0.6f + 0.4f * part), size.height * (0.6f + 0.4f * part))
                 drawRoundRect(Amber, Offset((size.width - filled.width) / 2, (size.height - filled.height) / 2), filled,
-                    CornerRadius(filled.height / 2), alpha = part)
+                    CornerRadius(filled.height / 2), alpha = 0.2f * part)
             }
         }
             .clickable(touch, ripple(), enabled = !busy, role = Role.Button, onClick = onClick)
