@@ -22,7 +22,7 @@ class LutLibrary(private val dir: File, private val assets: AssetManager? = null
         .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
     private fun supplied() = builtIn?.let { folder ->
-        assets?.list(folder).orEmpty().map { it.removeSuffix(".cube") }.sorted().map { LutEntry("$BUILT_IN$it", it, BUILT_IN_SIZE, builtIn = true) }
+        assets?.list(folder).orEmpty().map { it.removeSuffix(".cube") }.sortedBy(ORDER::indexOf).map { LutEntry("$BUILT_IN$it", it, BUILT_IN_SIZE, builtIn = true) }
     }.orEmpty()
 
     /** Checks the whole file before saving, so everything in the library is known to work. */
@@ -78,6 +78,7 @@ class LutLibrary(private val dir: File, private val assets: AssetManager? = null
         const val BUILT_IN = "built in: "
         /** What tools/make_s24_luts.py makes. */
         const val BUILT_IN_SIZE = 33
+        val ORDER = listOf("S24 Natural", "S24 Vibrant", "S24 Soft", "S24 Golden")
         const val NAME = "# SkyGrade name: "
         const val SIZE = "# SkyGrade size: "
         const val MAX_BYTES = 32 * 1024 * 1024

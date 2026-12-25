@@ -56,11 +56,12 @@ fun ChooseScreen(clip: PickedClip, onBack: () -> Unit, onChoose: (Film, Rect) ->
             for (film in Film.entries) FilmCard(film) { onChoose(film, pictureAt) }
         }
     }
-    Column(Modifier.fillMaxSize().background(Dusk).safeDrawingPadding()) {
-        IconButton(onBack, Modifier.padding(start = 8.dp, top = 8.dp)) { Icon(painterResource(R.drawable.ic_back), "Back", tint = Color.White) }
+    Box(Modifier.fillMaxSize().background(Dusk).safeDrawingPadding()) {
         // In the middle when it fits, and scrolling when it doesn't.
-        BoxWithConstraints(Modifier.weight(1f)) {
-            val whole = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(start = 28.dp, end = 28.dp, bottom = 28.dp)
+        BoxWithConstraints {
+            // Landscape has room for the back button next to the picture.
+            val around = if (landscape) PaddingValues(start = 60.dp, end = 28.dp, top = 12.dp, bottom = 12.dp) else PaddingValues(start = 28.dp, end = 28.dp, top = 56.dp, bottom = 28.dp)
+            val whole = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(around)
             if (landscape) Row(whole, Arrangement.spacedBy(28.dp), Alignment.CenterVertically) {
                 picture(Modifier.weight(0.8f))
                 choices(Modifier.weight(1f))
@@ -69,6 +70,7 @@ fun ChooseScreen(clip: PickedClip, onBack: () -> Unit, onChoose: (Film, Rect) ->
                 choices(Modifier)
             }
         }
+        IconButton(onBack, Modifier.padding(start = 8.dp, top = 8.dp)) { Icon(painterResource(R.drawable.ic_back), "Back", tint = Color.White) }
     }
 }
 

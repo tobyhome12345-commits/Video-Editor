@@ -38,8 +38,13 @@ class FilmTest : DeviceTest() {
 
     private fun assertLook(what: String, original: android.graphics.Bitmap, lut: CubeLut?, film: Film) {
         val look = vm { it.adjust.value }
-        Thread.sleep(1200)
-        val error = difference(original, picture(), 0.02f, 0.98f) { grade(colour(it), lut, look, film.ordinal) }
+        var error = 255.0
+        // A LUT takes a moment to load on a slow emulator.
+        val end = System.currentTimeMillis() + 20_000
+        while (error >= 3.0 && System.currentTimeMillis() < end) {
+            Thread.sleep(1000)
+            error = difference(original, picture(), 0.02f, 0.98f) { grade(colour(it), lut, look, film.ordinal) }
+        }
         assertTrue("$what: on-screen colours are off by $error of 255", error < 3.0)
     }
 
