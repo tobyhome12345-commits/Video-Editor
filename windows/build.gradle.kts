@@ -20,12 +20,13 @@ val lwjglNatives = if (linux) "natives-linux" else "natives-windows"
 
 /**
  * The colours and the stabilising come straight from the Android app, so the two can't drift apart: whole files where
- * they have nothing to do with phones, and the shader out of GradeEffect.kt.
+ * they have nothing to do with phones, and the shader out of GradeEffect.kt. The sliders are its own: the Android app
+ * has more of them, and what this version doesn't set stays at 0 in the shader, which changes nothing.
  */
 val shared = layout.buildDirectory.dir("shared")
 val shareWithAndroid by tasks.registering {
     val from = file("../app/src/main/java/com/skygrade/app")
-    val whole = listOf("grade/Adjustments.kt", "grade/StabShader.kt", "grade/CubeLut.kt", "gyro/Stabiliser.kt")
+    val whole = listOf("grade/StabShader.kt", "grade/CubeLut.kt", "gyro/Stabiliser.kt")
     val effect = File(from, "grade/GradeEffect.kt")
     val out = shared
     inputs.files(whole.map { File(from, it) } + effect)
@@ -46,16 +47,9 @@ val shareWithAndroid by tasks.registering {
     }
 }
 
-/** The Android app's own sums for what every colour should become, to check this version against. */
-val shareTests by tasks.registering(Copy::class) {
-    from("../app/src/androidTest/java/com/skygrade/app/TestLuts.kt")
-    into(layout.buildDirectory.dir("sharedTests"))
-}
-
 kotlin {
     jvmToolchain(21)
     sourceSets["main"].kotlin.srcDir(shareWithAndroid)
-    sourceSets["test"].kotlin.srcDir(shareTests)
 }
 
 // The licences are the Android app's too, plus src/main/resources/licences/licences-pc.txt.

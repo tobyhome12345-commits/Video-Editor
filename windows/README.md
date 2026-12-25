@@ -18,7 +18,7 @@ bash native/build.sh                         # the stabiliser (needs Rust) and A
 
 `.github/workflows/windows.yml` does all of this on Windows after every change in here, then installs, uses and uninstalls the result, and publishes `SkyGrade-Setup.exe`. Those releases are never marked "latest", because that link belongs to the Android app.
 
-**Shared with Android.** The colours (`GradeEffect.kt`, `Adjustments.kt`, `CubeLut.kt`), the steadying (`StabShader.kt`, `Stabiliser.kt`, `native/`) and the licences are read from the Android app's own files while building, so they can't drift apart. The screens began as copies of the Android ones.
+**Shared with Android.** The colours (`GradeEffect.kt`, `CubeLut.kt`), the steadying (`StabShader.kt`, `Stabiliser.kt`, `native/`) and the licences are read from the Android app's own files while building, so they can't drift apart. The screens began as copies of the Android ones.
 
 **The engine** is in `engine/`:
 
