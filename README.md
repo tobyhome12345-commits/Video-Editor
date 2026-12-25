@@ -22,9 +22,11 @@ Colour grading for drone footage and phone videos, right on the phone and fully 
 
 The app asks this after you pick a clip (`grade/Film.kt`). The sliders work differently for each answer, and that's all in the shader in `grade/GradeEffect.kt`, where 0 is D-Log M. The Windows app uses the same shader and always leaves it at 0.
 
-- **D-Log drone footage** has everything: your own LUTs, the sliders and stabilising.
-- **S24 Ultra Log** comes with four LUTs, made by `tools/make_s24_luts.py` from the curve and colours in [Samsung's white paper](https://developer.samsung.com/mobile/samsung-log-video.html). No stabilising. LUTs you add here are kept apart from the drone ones.
+- **D-Log drone footage** has everything: three LUTs made for the Avata 2 (`tools/make_vibrant_luts.py`), the sliders and stabilising.
+- **S24 Ultra Log** comes with four LUTs, made by `tools/make_s24_luts.py` from the curve and colours in [Samsung's white paper](https://developer.samsung.com/mobile/samsung-log-video.html). No stabilising.
 - **Normal video** only has exposure, contrast, saturation and trim.
+
+You can add your own LUTs next to the built-in ones. The two kinds of log each keep their own.
 
 ## How it's built
 

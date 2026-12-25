@@ -51,11 +51,14 @@ class LutTest : DeviceTest() {
         context.contentResolver.openOutputStream(download)!!.use { it.write(bytes) }
 
         openAndWait(addToGallery("flight_4k_8bit.mp4"))
-        find(By.text("Import a LUT")).click()
+        find(By.text("LUT library")).click()
+        find(By.text("Import LUTs")).click()
         find(By.textContains("SkyGrade-Starter")).click()
         device.wait(Until.findObject(By.text("Select")), 3_000)?.click()
+        waitUntil("starter LUT active") { vm { it.luts.value.active?.name } == "SkyGrade-Starter" }
+        device.pressBack()
+        waitUntil("sheet closed") { device.findObject(By.text("Import LUTs")) == null }
         find(By.text("SkyGrade-Starter"))
-        waitUntil("starter LUT active") { vm { it.luts.value.active?.size } == 33 }
         find(By.desc("Before and after slider"))
         shot("10_before_after")
 
@@ -81,7 +84,7 @@ class LutTest : DeviceTest() {
         assertLutIsExactOnScreen(original, picture(), starter)
         shot("12_all_after")
 
-        find(By.text("No LUT")).click()
+        vm { it.selectLut(null) }
         Thread.sleep(1200)
         assertTrue("back to the original", difference(original, picture(), 0.02f, 0.98f) < 1.5)
     }
@@ -114,8 +117,8 @@ class LutTest : DeviceTest() {
         waitUntil("previews in the library") { vm { v -> v.luts.value.library.take(3).all { previews.readyNow(it) != null } } }
         Thread.sleep(1000)
         shot("17_preview_library")
-        find(By.text("SkyGrade-Vibrant")).click()
-        waitUntil("picked") { vm { it.luts.value.active?.name } == "SkyGrade-Vibrant" }
+        find(By.text("Vibrant")).click()
+        waitUntil("picked") { vm { it.luts.value.active?.name } == "Vibrant" }
         device.pressBack()
         waitUntil("sheet closed") { device.findObject(By.text("Import LUTs")) == null }
         Thread.sleep(2500)
@@ -129,7 +132,7 @@ class LutTest : DeviceTest() {
         val original = picture()
         setSplit(0f)
         for (size in listOf(17, 33, 65)) {
-            vm { v -> v.selectLut(v.luts.value.library.first { it.size == size }) }
+            vm { v -> v.selectLut(v.luts.value.library.first { !it.builtIn && it.size == size }) }
             // Big LUTs take a moment to load on a slow emulator.
             val lut = testLut(size)
             val end = System.currentTimeMillis() + 15_000
@@ -142,12 +145,12 @@ class LutTest : DeviceTest() {
         shot("13_library")
         find(By.desc("Delete Forest 33")).click()
         find(By.text("Delete")).click()
-        waitUntil("deleted") { vm { it.luts.value.library.size } == 2 }
+        waitUntil("deleted") { vm { v -> v.luts.value.library.count { !it.builtIn } } == 2 }
 
         // A fresh start finds the same library.
         scenario.close()
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        waitUntil("library reloaded") { vm { v -> v.luts.value.library.map { it.name } } == listOf("Ocean 65", "Sunset 17") }
+        waitUntil("library reloaded") { vm { v -> v.luts.value.library.filter { !it.builtIn }.map { it.name } } == listOf("Ocean 65", "Sunset 17") }
     }
 
     @Test fun lutStaysOn_whilePlaying_scrubbing_andInLandscape() {
@@ -208,7 +211,7 @@ class LutTest : DeviceTest() {
         find(By.textContains("It isn't a .cube LUT"))
         shot("15_bad_lut")
         find(By.text("OK")).click()
-        assertTrue(vm { it.luts.value.library.isEmpty() })
+        assertTrue(vm { v -> v.luts.value.library.all { it.builtIn } })
     }
 
     /** Some drones label D-Log clips as wide colour (BT.2020). They must still play and take a LUT. */

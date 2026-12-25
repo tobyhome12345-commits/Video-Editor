@@ -65,8 +65,8 @@ class FilmTest : DeviceTest() {
 
         // Samsung Log: its own LUTs, ready to use, and nothing about gyro data.
         choose(clip, Film.SamsungLog)
-        gone("Stabilise"); gone("No gyro data"); gone("Import a LUT")
-        assertEquals(4, vm { it.luts.value.library.size })
+        gone("Stabilise"); gone("No gyro data")
+        waitUntil("built-in LUTs") { vm { v -> v.luts.value.library.map { it.name } } == listOf("S24 Natural", "S24 Vibrant", "S24 Soft", "S24 Golden") }
         setSplit(0f)
         val original = picture()
         find(By.text("S24 Natural")).click()
@@ -89,7 +89,7 @@ class FilmTest : DeviceTest() {
 
         // Normal video: only the sliders, starting fresh.
         choose(clip, Film.Normal)
-        for (text in listOf("Stabilise", "No gyro data", "LUT library", "No LUT", "Import a LUT", "Strength")) gone(text)
+        for (text in listOf("Stabilise", "No gyro data", "LUT library", "No LUT", "Add my own", "Strength")) gone(text)
         assertFalse(vm { it.adjust.value.active })
         for (tool in Film.Normal.tools) find(By.text(tool.label))
         find(By.text("Trim"))
@@ -103,13 +103,43 @@ class FilmTest : DeviceTest() {
 
         // D-Log is how it always was, and Samsung Log is how it was left.
         choose(clip, Film.DLog)
-        find(By.text("Stabilise")); find(By.text("No gyro data")); find(By.text("Import a LUT")); find(By.text("Strength"))
+        find(By.text("Stabilise")); find(By.text("No gyro data")); find(By.text("Strength"))
+        waitUntil("built-in LUTs") { vm { v -> v.luts.value.library.map { it.name } } == listOf("Vibrant", "Vibrant Soft", "Vibrant Golden") }
+        find(By.text("Vibrant")).click()
+        waitUntil("LUT on") { vm { it.luts.value.active?.name } == "Vibrant" }
+        assertLook("drone LUT", original, CubeLut.parse(context.assets.open("luts-dlog/SkyGrade-Vibrant.cube")), Film.DLog)
+        vm { it.setSplit(0.5f) }
         assertFalse(vm { it.adjust.value.active })
         shot("65_dlog")
         find(By.desc("Close clip")).click()
         choose(clip, Film.SamsungLog)
         waitUntil("same LUT as before") { vm { it.luts.value.active?.name } == "S24 Natural" }
         assertEquals(s24, vm { it.adjust.value })
+    }
+
+    /** Your own LUTs go next to the built-in ones, and stay with the kind of log you added them for. */
+    @Test fun ownLuts_canStillBeAdded_forBothKinds() {
+        val clip = addToGallery("portrait.mp4")
+        for (film in listOf(Film.DLog, Film.SamsungLog)) {
+            choose(clip, film)
+            val built = if (film == Film.DLog) 3 else 4
+            waitUntil("built-in LUTs") { vm { it.luts.value.library.size } == built }
+            // The button is at the end of the row.
+            val row = find(By.text("No LUT")).visibleBounds
+            repeat(4) { device.swipe(device.displayWidth * 9 / 10, row.centerY(), device.displayWidth * 4 / 10, row.centerY(), 12); Thread.sleep(500) }
+            find(By.text("Add my own"))
+            shot("68_add_${film.name}")
+            // One that was imported before it came with the app doesn't show up twice.
+            val known = if (film == Film.DLog) "luts-dlog/SkyGrade-Vibrant-Soft.cube" else "luts-s24/S24 Soft.cube"
+            val files = mapOf("My look ${film.name}.cube" to testLut(17).toCubeFile(), "Copy.cube" to context.assets.open(known).readBytes())
+            vm { it.importLuts(files.map { (name, bytes) -> Uri.fromFile(java.io.File(context.cacheDir, name).apply { writeBytes(bytes) }) }) }
+            waitUntil("imported") { vm { !it.luts.value.busy && it.luts.value.active != null } }
+            assertNull(vm { it.luts.value.problem })
+            assertEquals(listOf("My look ${film.name}"), vm { v -> v.luts.value.library.drop(built).map { it.name } })
+            assertTrue(vm { it.luts.value.active!!.builtIn })
+            find(By.desc("Close clip")).click()
+            find(By.text("Choose from gallery"))
+        }
     }
 
     /** Phones may label log clips like the HDR videos they make. The LUTs still need what's really in the file. */

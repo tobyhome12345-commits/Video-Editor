@@ -1,4 +1,4 @@
-"""Makes the vibrant LUTs in luts/ for DJI drones that record D-Log M, such as the Avata 2.
+"""Makes the vibrant LUTs in app/src/main/looks/luts-dlog/, which come with the app, for DJI drones that record D-Log M, such as the Avata 2.
 
 DJI doesn't publish the D-Log M curve, so the tone curve was shaped by eye on real Avata 2 footage. Each look is:
 a tone curve per colour channel, then richer colours, with greens and blues adjusted on their own. Colours that
@@ -92,6 +92,6 @@ def table(look):
 
 if __name__ == "__main__":
     for look in LOOKS:
-        with open(f"luts/{look}.cube", "w") as f:
+        with open(f"app/src/main/looks/luts-dlog/{look}.cube", "w") as f:
             f.write(f'TITLE "{look.replace("-", " ")}"\n# DJI D-Log M to Rec.709, made for the Avata 2\nLUT_3D_SIZE {N}\n')
             f.writelines("%.5f %.5f %.5f\n" % tuple(p) for p in table(look).reshape(-1, 3))

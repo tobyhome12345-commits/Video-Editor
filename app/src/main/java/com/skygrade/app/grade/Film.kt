@@ -12,11 +12,15 @@ enum class Film(
     val luts: String? = null,
     /** LUTs that come with the app, as a folder in the assets. */
     val builtIn: String? = null,
+    /** What to say about those. */
+    val madeFor: String = "",
 ) {
-    DLog("D-Log drone footage", "DJI drones like the Avata 2. LUTs, sliders and stabilising.", Tool.entries, gyro = true, luts = "luts"),
+    DLog("D-Log drone footage", "DJI drones like the Avata 2. LUTs, sliders and stabilising.", Tool.entries, gyro = true,
+        luts = "luts", builtIn = "luts-dlog", madeFor = "Made for the DJI Avata 2"),
 
     /** The Log switch in Samsung's camera app. The curve is the same on every Galaxy phone that has it. */
-    SamsungLog("S24 Ultra Log", "Filmed with Log switched on. LUTs and sliders made for it.", Tool.entries, luts = "luts-s24-own", builtIn = "luts-s24"),
+    SamsungLog("S24 Ultra Log", "Filmed with Log switched on. LUTs and sliders made for it.", Tool.entries,
+        luts = "luts-s24-own", builtIn = "luts-s24", madeFor = "Made for S24 Ultra Log"),
 
     Normal("Normal video", "Any camera, no log. Just the sliders.", Tool.entries - Tool.Strength),
 }

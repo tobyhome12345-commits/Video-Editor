@@ -264,7 +264,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
                 ) { adjusting = it }
             }) { scrubbing = it }
         }
-        LutLibrarySheet(libraryOpen, luts, vm.previews, vm::selectLut, vm::deleteLut, importLuts) { libraryOpen = false }
+        LutLibrarySheet(libraryOpen, luts, state.film.madeFor, vm.previews, vm::selectLut, vm::deleteLut, importLuts) { libraryOpen = false }
         StabSheet(advancedOpen, stab, vm::setStab, vm::chooseLens) { advancedOpen = false }
         LensSheet(stab.choosingLens, state.gyro?.camera, stab.lenses, vm::searchLenses, vm::pickLens)
         stab.problem?.let { StabProblemDialog(it, vm::dismissStabProblem) }

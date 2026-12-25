@@ -170,25 +170,23 @@ fun LutBar(
     }
     Row(Modifier.fillMaxWidth().padding(start = 24.dp), verticalAlignment = Alignment.CenterVertically) {
         // Stays put while the looks scroll, so the library is always one tap away.
-        if (luts.library.isEmpty()) Chip("Import a LUT", R.drawable.ic_add, busy = luts.busy, onClick = onImport)
-        else {
-            LibraryButton(luts.busy, landscape, onLibrary)
-            LazyRow(
-                Modifier.weight(1f), list,
-                contentPadding = PaddingValues(start = 8.dp, end = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                item("none") { LutCard("No LUT", null, previews, landscape, luts.active == null) { onSelect(null) } }
-                items(luts.library, { it.id }) { lut -> LutCard(lut.name, lut, previews, landscape, luts.active?.id == lut.id) { onSelect(lut) } }
-            }
+        TileButton("LUT library", R.drawable.ic_library, luts.busy, landscape, onLibrary)
+        LazyRow(
+            Modifier.weight(1f), list,
+            contentPadding = PaddingValues(start = 8.dp, end = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            item("none") { LutCard("No LUT", null, previews, landscape, luts.active == null) { onSelect(null) } }
+            items(luts.library, { it.id }) { lut -> LutCard(lut.name, lut, previews, landscape, luts.active?.id == lut.id) { onSelect(lut) } }
+            item("import") { TileButton("Add my own", R.drawable.ic_add, luts.busy, landscape, onImport) }
         }
     }
 }
 
 /** As tall as the cards next to it, and narrow to leave them room. */
 @Composable
-private fun LibraryButton(busy: Boolean, landscape: Boolean, onClick: () -> Unit) {
+private fun TileButton(text: String, icon: Int, busy: Boolean, landscape: Boolean, onClick: () -> Unit) {
     val touch = remember { MutableInteractionSource() }
     Column(
         Modifier.height(if (landscape) 62.dp else 80.dp).pressable(touch).clip(RoundedCornerShape(14.dp))
@@ -198,8 +196,8 @@ private fun LibraryButton(busy: Boolean, landscape: Boolean, onClick: () -> Unit
         Arrangement.spacedBy(if (landscape) 2.dp else 6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
         if (busy) CircularProgressIndicator(Modifier.size(24.dp).padding(2.dp), color = Amber, strokeWidth = 2.dp)
-        else Icon(painterResource(R.drawable.ic_library), null, Modifier.size(24.dp), tint = Color.White)
-        Text("LUT library", color = Color.White, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        else Icon(painterResource(icon), null, Modifier.size(24.dp), tint = Color.White)
+        Text(text, color = Color.White, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -323,7 +321,7 @@ fun Sheet(open: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.(
 
 @Composable
 fun LutLibrarySheet(
-    open: Boolean, luts: LutState, previews: LutPreviews, onSelect: (LutEntry?) -> Unit, onDelete: (LutEntry) -> Unit, onImport: () -> Unit, onClose: () -> Unit,
+    open: Boolean, luts: LutState, madeFor: String, previews: LutPreviews, onSelect: (LutEntry?) -> Unit, onDelete: (LutEntry) -> Unit, onImport: () -> Unit, onClose: () -> Unit,
 ) {
     var deleting by remember { mutableStateOf<LutEntry?>(null) }
     Sheet(open, onClose) {
@@ -335,7 +333,7 @@ fun LutLibrarySheet(
             }
             items(luts.library, { it.id }) { lut ->
                 LibraryRow(
-                    lut.name, if (lut.builtIn) "Made for S24 Ultra Log" else "${lut.size} point", lut, previews, lut.id == luts.active?.id,
+                    lut.name, if (lut.builtIn) madeFor else "${lut.size} point", lut, previews, lut.id == luts.active?.id,
                     Modifier.animateItem(Motion.quick(), Motion.soft(), Motion.quick()), { onSelect(lut) },
                 ) {
                     if (!lut.builtIn) IconButton({ deleting = lut }) {

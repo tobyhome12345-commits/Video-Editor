@@ -47,8 +47,6 @@ class LutPreviews(private val context: Context, private val library: LutLibrary,
         picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
         library.load(lut.id).applyTo(pixels)
         val result = Bitmap.createBitmap(pixels, picture.width, picture.height, Bitmap.Config.ARGB_8888)
-        // An update of the app could change these, and they're only a few.
-        if (lut.builtIn) return result
         // Not being able to save it only means making it again next time.
         runCatching {
             dir.mkdirs()

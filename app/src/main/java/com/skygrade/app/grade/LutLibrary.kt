@@ -17,13 +17,25 @@ data class LutEntry(val id: String, val name: String, val size: Int, val builtIn
  */
 class LutLibrary(private val dir: File, private val assets: AssetManager? = null, private val builtIn: String? = null) {
 
-    fun list(): List<LutEntry> = supplied() + dir.listFiles { f -> f.extension == "cube" }.orEmpty()
+    fun list(): List<LutEntry> = supplied.keys.mapNotNull(::suppliedEntry) + dir.listFiles { f -> f.extension == "cube" }.orEmpty()
         .mapNotNull(::readEntry)
+        // Imported before it came with the app.
+        .filter { it.id !in supplied }
         .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
-    private fun supplied() = builtIn?.let { folder ->
-        assets?.list(folder).orEmpty().map { it.removeSuffix(".cube") }.sortedBy(ORDER::indexOf).map { LutEntry("$BUILT_IN$it", it, BUILT_IN_SIZE, builtIn = true) }
-    }.orEmpty()
+    /** The files that come with the app, by id. An id depends only on what's in the file, like for any other LUT. */
+    private val supplied: Map<String, String> by lazy {
+        if (assets == null || builtIn == null) emptyMap()
+        else assets.list(builtIn).orEmpty().sortedBy(ORDER::indexOf).associateBy { assets.open("$builtIn/$it").use { file -> idOf(file.readBytes()) } }
+    }
+
+    private fun suppliedEntry(id: String) = supplied[id]?.let {
+        LutEntry(id, it.removePrefix("SkyGrade-").removeSuffix(".cube").replace('-', ' '), BUILT_IN_SIZE, builtIn = true)
+    }
+
+    /** The same colours always get the same id, so adding a LUT twice doesn't make a copy. */
+    private fun idOf(bytes: ByteArray) =
+        MessageDigest.getInstance("SHA-256").digest(bytes).take(8).joinToString("") { "%02x".format(it) }
 
     /** Checks the whole file before saving, so everything in the library is known to work. */
     fun import(fileName: String, input: InputStream): LutEntry {
@@ -32,8 +44,8 @@ class LutLibrary(private val dir: File, private val assets: AssetManager? = null
             throw LutException("It's a ZIP file. Open it in My Files, tap Extract, then add the .cube files from inside.")
         val lut = CubeLut.parse(bytes.inputStream())
 
-        // The same colours always get the same id, so adding a LUT twice doesn't make a copy.
-        val id = MessageDigest.getInstance("SHA-256").digest(bytes).take(8).joinToString("") { "%02x".format(it) }
+        val id = idOf(bytes)
+        suppliedEntry(id)?.let { return it }
         val name = fileName.replace(Regex("\\.cube$", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\p{Cntrl}"), " ").trim().take(80).ifEmpty { "My LUT" }
         dir.mkdirs()
@@ -47,7 +59,7 @@ class LutLibrary(private val dir: File, private val assets: AssetManager? = null
     }
 
     fun load(id: String): CubeLut = CubeLut.parse(
-        if (id.startsWith(BUILT_IN)) checkNotNull(assets).open("$builtIn/${id.removePrefix(BUILT_IN)}.cube") else file(id).inputStream())
+        supplied[id]?.let { checkNotNull(assets).open("$builtIn/$it") } ?: file(id).inputStream())
 
     fun delete(id: String) {
         file(id).delete()
@@ -75,10 +87,10 @@ class LutLibrary(private val dir: File, private val assets: AssetManager? = null
     }.getOrNull()
 
     private companion object {
-        const val BUILT_IN = "built in: "
-        /** What tools/make_s24_luts.py makes. */
+        /** What tools/make_vibrant_luts.py and tools/make_s24_luts.py make. */
         const val BUILT_IN_SIZE = 33
-        val ORDER = listOf("S24 Natural", "S24 Vibrant", "S24 Soft", "S24 Golden")
+        val ORDER = listOf("SkyGrade-Vibrant.cube", "SkyGrade-Vibrant-Soft.cube", "SkyGrade-Vibrant-Golden.cube",
+            "S24 Natural.cube", "S24 Vibrant.cube", "S24 Soft.cube", "S24 Golden.cube")
         const val NAME = "# SkyGrade name: "
         const val SIZE = "# SkyGrade size: "
         const val MAX_BYTES = 32 * 1024 * 1024

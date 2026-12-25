@@ -118,9 +118,10 @@ class MotionTest : DeviceTest() {
         assertTrue(difference(before, picture()) > 3)
 
         // Never again after that, and grabbing the line wins from the sweep.
-        find(By.text("No LUT")).click()
+        val starter = vm { it.luts.value.active }
+        vm { it.selectLut(null) }
         burst("45_no_lut", 4)
-        find(By.text("Starter")).click()
+        vm { it.selectLut(starter) }
         Thread.sleep(3000)
         assertEquals(0.5f, model.split.value)
         val handle = find(By.desc("Before and after slider")).visibleCenter
