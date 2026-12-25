@@ -27,7 +27,12 @@ class PlaybackTest : DeviceTest() {
         device.wait(Until.findObject(By.text("Add")), 3_000)?.click()
         find(By.text("D-Log drone footage")).click()
 
-        waitUntil("clip playing") { vm { it.state.value.run { playing && !loading && error == null } && it.player.currentPosition > 300 } }
+        // An emulator's gallery sometimes fails to hand over a file, and then the app has to be able to try again.
+        var again = false
+        waitUntil("clip playing", 90_000) {
+            if (!again && vm { it.state.value.error?.code } == "IO_FILE_NOT_FOUND") { again = true; find(By.text("Try again")).click() }
+            vm { it.state.value.run { playing && !loading && error == null } && it.player.currentPosition > 300 }
+        }
         find(By.textContains("3840 × 2160"))
         find(By.textContains("29.97 fps"))
         shot("2_playing_4k")

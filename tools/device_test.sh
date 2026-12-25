@@ -27,6 +27,14 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 # Android's one-time "Viewing full screen" tip would cover the app.
 adb shell settings put secure immersive_mode_confirmations confirmed
+# Google's own apps update themselves and look for things to do right after the first start. The app needs none of them,
+# and they take the power the tests need.
+for app in gms googlequicksearchbox tts as apps.safetyhub apps.messaging apps.wellbeing apps.photos apps.maps youtube \
+    settings.intelligence projection.gearhead configupdater partnersetup marvin.talkback accessibility.switchaccess; do
+  adb shell pm disable-user --user 0 com.google.android.$app >/dev/null 2>&1
+done
+adb shell pm disable-user --user 0 com.android.chrome >/dev/null 2>&1
+adb shell pm disable-user --user 0 com.android.vending >/dev/null 2>&1
 adb logcat -c
 adb install -r "$apks/release/app-release.apk" || exit 1
 adb install -r "$apks/androidTest/release/app-release-androidTest.apk" || exit 1

@@ -36,8 +36,10 @@ class MotionTest : DeviceTest() {
     @After fun normalSpeed() { shell("settings put global animator_duration_scale 1") }
 
     /** Screenshots as fast as they'll come. */
-    private fun burst(name: String, count: Int, gap: Long = 0) {
-        val all = List(count) { instrumentation.uiAutomation.takeScreenshot().also { Thread.sleep(gap) } }
+    private fun burst(name: String, count: Int, gap: Long = 0) = keep(name, List(count) { screen().also { Thread.sleep(gap) } })
+
+    /** Saving takes a slow emulator seconds. */
+    private fun keep(name: String, all: List<Bitmap>) {
         all.forEachIndexed { i, it ->
             save("${name}_$i", Bitmap.createScaledBitmap(it.copy(Bitmap.Config.ARGB_8888, false), it.width / 3, it.height / 3, true))
         }
@@ -107,17 +109,24 @@ class MotionTest : DeviceTest() {
         val before = picture()
         vm { it.importLuts(listOf(starter())) }
         waitUntil("LUT on") { model.luts.value.active != null }
-        burst("43_lut", 5)
-        waitUntil("sweeping") { model.split.value > 0.7f }
-        val half = model.split.value
-        assertTrue("$half", half > 0.7f)
-        burst("44_sweep", 2, 300)
-        waitUntil("swept to the other side") { model.split.value.also(seen::add) < 0.1f }
+        // Notes where the line is all the time, as the sweep can be over before a slow emulator has taken its pictures.
+        val watcher = Thread {
+            val end = SystemClock.uptimeMillis() + 60_000
+            while (SystemClock.uptimeMillis() < end && !Thread.interrupted()) {
+                seen += model.split.value
+                try { Thread.sleep(10) } catch (_: InterruptedException) { break }
+            }
+        }.apply { start() }
+        val fading = List(5) { screen() }
+        waitUntil("swept to one side") { synchronized(seen) { seen.any { it > 0.7f } } }
+        waitUntil("swept to the other side") { synchronized(seen) { seen.any { it < 0.1f } } }
         // A tap in the middle of it just works.
         find(By.desc("Play")).click()
         waitUntil("plays during the sweep", 3000) { vm { it.player.playWhenReady } }
         vm { it.pause() }
         waitUntil("line is back") { model.split.value == 0.5f }
+        watcher.interrupt()
+        keep("43_lut", fading)
         assertTrue(difference(before, picture()) > 3)
 
         // Never again after that, and grabbing the line wins from the sweep.

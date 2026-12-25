@@ -128,7 +128,8 @@ abstract class DeviceTest {
 
     protected fun openAndWait(uri: Uri) {
         vm { it.open(uri) }
-        waitUntil("first frame") { vm { !it.state.value.loading } }
+        // An emulator can lose the first frame, and then the app takes half a minute to notice and restart the player.
+        waitUntil("first frame", 90_000) { vm { !it.state.value.loading } }
         assertNull(vm { it.state.value.error })
         vm { it.player.pause() }
         // A slow emulator's picture can lag far behind the clock, so hold on one known frame before comparing pictures.
@@ -147,9 +148,15 @@ abstract class DeviceTest {
         difference(it, Bitmap.createBitmap(it.width, it.height, Bitmap.Config.ARGB_8888)) > 25
     }
 
+    /** A screenshot. Android sometimes hands back nothing when it's busy. */
+    protected fun screen(): Bitmap {
+        repeat(5) { instrumentation.uiAutomation.takeScreenshot()?.let { return it }; Thread.sleep(500) }
+        throw AssertionError("Android gave no screenshot, 5 times in a row")
+    }
+
     /** The middle of the picture, over the full width of the screen. */
     protected fun picture(): Bitmap {
-        val full = instrumentation.uiAutomation.takeScreenshot()
+        val full = screen()
         val h = full.width / 4
         var middle = full.height / 2
         scenario.onActivity { activity ->
