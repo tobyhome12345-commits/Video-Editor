@@ -131,6 +131,25 @@ class GyroTest : DeviceTest() {
         assertTrue("The export is $toSteady from the preview, and $toShaky from the shaky one", toSteady < toShaky / 2)
         assertEquals("The original changed", original, hash(source))
 
+        // Together with other clips, each one uses its own gyro data. This copy isn't the clip that's open.
+        val copy = addToGallery("gopro_hero6.mp4")
+        vm { it.resetTrim(); it.openBatch(); it.removeFromBatch((it.export.value as ExportState.Ready).clips[0])
+            it.addToBatch(listOf(copy, addToGallery("wide_gamut_tag.mp4"))) }
+        waitUntil("clips read") { vm { (it.export.value as ExportState.Ready).clips }.run { size == 2 && all { it.ready } } }
+        vm { it.startBatch() }
+        waitUntil("both exported", 400_000) { vm { it.export.value !is ExportState.Running } }
+        val both = (vm { it.export.value } as ExportState.AllDone).clips.map { it.state as BatchClip.State.Saved }
+        for (one in both) added.add(one.video)
+        assertEquals("the one without gyro data can't be steadied", listOf(false, true), both.map { it.shaky })
+        find(By.textContains("One of them couldn't be stabilised"))
+        val other = sameCrop(android.media.MediaMetadataRetriever().use {
+            it.setDataSource(context, both[0].video)
+            it.getFrameAtTime(3_500_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST)!!
+        }, steady)
+        assertTrue("in a batch it's ${difference(other, steady)} from the preview, and ${difference(other, shaky)} from the shaky one",
+            difference(other, steady) < difference(other, shaky) / 2)
+        vm { it.dismissExport() }
+
         // Opening a clip again brings back the button, the slider and the lens.
         vm { it.setStab(it.stab.value.settings.copy(smoothness = 0.8f)) }
         waitForPath()

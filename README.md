@@ -14,6 +14,7 @@ Colour grading for drone footage and phone videos, right on the phone and fully 
 - [x] Animations
 - [x] Sliders for single colours
 - [x] Vignette
+- [x] Glow, and exporting several clips in one go
 - [x] Interface laid out for a Galaxy S24 Ultra (384 × 832 dp)
 - [x] Film bars, and cropping to a film's shape
 - [x] D-Log drone footage, S24 Ultra Log or normal video, each with its own tools
@@ -24,7 +25,7 @@ Colour grading for drone footage and phone videos, right on the phone and fully 
 
 ## What did you film this with?
 
-The app asks this after you pick a clip (`grade/Film.kt`). The sliders work differently for each answer, and that's all in the shader in `grade/GradeEffect.kt`, where 0 is D-Log M. The Windows app uses the same shader and always leaves it at 0. It has its own `Adjustments.kt`, without warmth, highlights, shadows and the vignette.
+The app asks this after you pick a clip (`grade/Film.kt`). The sliders work differently for each answer, and that's all in the shader in `grade/GradeEffect.kt`, where 0 is D-Log M. The Windows app uses the same shader and always leaves it at 0. It has its own `Adjustments.kt`, without warmth, highlights, shadows, the vignette and the glow.
 
 - **D-Log drone footage** has everything: three LUTs made for the Avata 2 (`tools/make_vibrant_luts.py`), the sliders and stabilising.
 - **S24 Ultra Log** comes with four LUTs, made by `tools/make_s24_luts.py` from the curve and colours in [Samsung's white paper](https://developer.samsung.com/mobile/samsung-log-video.html). No stabilising.
@@ -33,6 +34,12 @@ The app asks this after you pick a clip (`grade/Film.kt`). The sliders work diff
 All three have sliders for seven single colours (`grade/ColourMix.kt`), which come after everything else and work in Oklab. They start gently, and are tuned to turn a faint sunset golden and for orange and teal.
 
 All three have a vignette. The first half of the slider darkens the corners, and the second half closes in to a round view. It fits what's between the film bars.
+
+Glow is in `grade/Glow.kt`. The grade is drawn once more at half the size, but only its bright parts. That gets shrunk again and again and added back together, which makes a wide blur, and the grade then lays it over the picture as light. At 0 none of it runs.
+
+## Exporting several clips
+
+The button next to Export takes the open clip and any others you add, and gives them all the same LUT, sliders and film bars (`BatchUi.kt`, and `startBatch` in `PlayerViewModel.kt`). They go one after the other through the same `ClipExporter` as a single export. With stabilising on, each clip uses its own gyro data. A clip that can't be done is skipped, and the app says why.
 
 All three have film bars (`grade/FilmBars.kt`), which the same shader draws on top. The Crop style really makes the saved video wider, in whole blocks of 8 pixels, and the preview shows it with black bars. Clips that are taller than wide get bars as if they were 16:9.
 

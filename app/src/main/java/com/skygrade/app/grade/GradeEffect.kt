@@ -75,7 +75,7 @@ class GradeSettings {
  *
  * Steadying the picture comes first, in the same pass, so it's only ever resampled once.
  * Then the order is less exposure, warmth, highlights and shadows, LUT, LUT strength, more exposure, contrast, saturation,
- * single colours, and the vignette.
+ * single colours, the glow, and the vignette.
  * Film bars go on top of all that.
  */
 class GradeEffect(private val settings: GradeSettings) : GlEffect {
@@ -100,11 +100,12 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
     private var rowTexture = 0
     private var rowSpace = 0
     private var rowData: ByteBuffer = ByteBuffer.allocateDirect(0)
+    private val glow = Glow(::link)
 
     init { program(null) }
 
     private fun program(lens: String?) = programs.getOrPut(lens) {
-        Program(link(HEAD + (if (lens == null) StabShader.OFF else StabShader.VALUES + lens + StabShader.ON) + MAIN))
+        Program(link(VERTEX, HEAD + (if (lens == null) StabShader.OFF else StabShader.VALUES + lens + StabShader.ON) + MAIN))
     }
 
     /** The size of the frames that come in. */
@@ -140,13 +141,32 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, inputTexId)
         GLES30.glUniform1i(program.at("uFrame"), 0)
-        GLES30.glUniform1f(program.at("uSplit"), settings.split)
         GLES30.glUniform1i(program.at("uFilm"), settings.film.ordinal)
         GLES30.glUniform4f(program.at("uAdjust"), adjust.strength, 2f.pow(adjust.exposure), adjust.contrast, adjust.saturation)
         GLES30.glUniform3f(program.at("uTone"), adjust.warmth, adjust.highlights, adjust.shadows)
         GLES30.glUniform1f(program.at("uMixing"), if (adjust.mix.active) 1f else 0f)
         if (adjust.mix.active) GLES30.glUniform3fv(program.at("uMix"), Hue.entries.size, adjust.mix.forShader(), 0)
         GLES30.glUniform1f(program.at("uVignette"), adjust.vignette)
+
+        // The light that glows comes from the finished picture, so it's this same program once more, at half the size.
+        GLES30.glUniform1f(program.at("uSplit"), 0f)
+        GLES30.glUniform1f(program.at("uCut"), 0f)
+        GLES30.glUniform1f(program.at("uGlow"), 0f)
+        GLES30.glUniform1i(program.at("uHalo"), Glow.UNIT - GLES30.GL_TEXTURE0)
+        if (adjust.glow > 0f) {
+            val halo = glow.halo(width, height) {
+                GLES30.glUniform1i(program.at("uShine"), 1)
+                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+                GLES30.glUniform1i(program.at("uShine"), 0)
+            }
+            GLES30.glUseProgram(program.id)
+            GLES30.glActiveTexture(Glow.UNIT)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, halo)
+            GLES30.glUniform1f(program.at("uGlow"), adjust.glow)
+            check("glow")
+        }
+
+        GLES30.glUniform1f(program.at("uSplit"), settings.split)
         val bars = settings.bars
         val cut = bars.cut(width, height)
         GLES30.glUniform1f(program.at("uCut"), if (crops(bars)) cut else 0f)
@@ -252,6 +272,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
 
     override fun release() {
         super.release()
+        glow.release()
         programs.values.forEach { GLES30.glDeleteProgram(it.id) }
         for (texture in lutTextures.map { it.id } + rowTexture) if (texture != 0) GLES30.glDeleteTextures(1, intArrayOf(texture), 0)
     }
@@ -261,7 +282,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         if (error != GLES30.GL_NO_ERROR) throw VideoFrameProcessingException("Grade $step failed: GL error 0x${error.toString(16)}")
     }
 
-    private fun link(fragmentSource: String): Int {
+    private fun link(vertexSource: String, fragmentSource: String): Int {
         fun compile(type: Int, source: String): Int {
             val shader = GLES30.glCreateShader(type)
             GLES30.glShaderSource(shader, source)
@@ -271,7 +292,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             if (ok[0] == 0) throw VideoFrameProcessingException("Grade shader: " + GLES30.glGetShaderInfoLog(shader))
             return shader
         }
-        val vertex = compile(GLES30.GL_VERTEX_SHADER, VERTEX)
+        val vertex = compile(GLES30.GL_VERTEX_SHADER, vertexSource)
         val fragment = compile(GLES30.GL_FRAGMENT_SHADER, fragmentSource)
         val id = GLES30.glCreateProgram()
         GLES30.glAttachShader(id, vertex)
@@ -320,6 +341,9 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             uniform vec3 uTone; // warmth, highlights, shadows
             uniform float uMixing; // 1 when any single colour changes
             uniform vec3 uMix[7]; // for each one: how many degrees it turns, richness, brightness
+            uniform bool uShine; // draw nothing but the light that glows
+            uniform float uGlow; // 0 is off
+            uniform highp sampler2D uHalo; // that light, blurred
             uniform float uVignette; // 0 is off, 1 is a round view
             uniform highp float uCut; // the same one as in VERTEX
             uniform vec2 uBars; // how much of the height the film bars cover, and their style
@@ -487,6 +511,27 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                 return mix(color, texture(lut, (p * (size - 1.0) + 0.5) / size).rgb, uAdjust.x);
             }
 
+            // How much light a colour gives off. Only the bright part of the picture glows. A pale log picture without its
+            // LUT never gets really bright, so there it starts earlier, and a normal video is bright already.
+            vec3 shine(vec3 c) {
+                vec2 bright = uFilm == 0 ? mix(vec2(0.45, 0.85), vec2(0.56, 1.0), lutOn())
+                    : uFilm == 1 ? mix(vec2(0.50, 0.85), vec2(0.62, 1.0), lutOn()) : vec2(0.68, 1.0);
+                // The sun and lamps are far brighter than the white that a video stops at.
+                float lamp = smoothstep(bright.y - 0.1, bright.y, dot(c, vec3(0.2126, 0.7152, 0.0722)));
+                return pow(c, vec3(2.2)) * smoothstep(bright.x, bright.y, max(c.r, max(c.g, c.b))) * (1.0 + 2.0 * lamp);
+            }
+
+            // Light that spills out of the bright parts, like through a misty lens. It adds up the way light does, so
+            // colours keep glowing in their own colour. What's bright already gets less, or clouds would turn flat white. It also
+            // levels off, so a dark branch in front of the sun always stays darker than the sky.
+            vec3 glow(vec3 c, float amount) {
+                vec3 halo = texture(uHalo, vPosition).rgb * amount * (0.4 + 2.2 * amount);
+                halo *= (1.0 - 0.75 * smoothstep(0.45, 0.95, dot(c, vec3(0.2126, 0.7152, 0.0722)))) / (1.0 + 2.0 * max(halo.r, max(halo.g, halo.b)));
+                vec3 lit = pow(1.0 - (1.0 - pow(c, vec3(2.2))) * (1.0 - halo), vec3(1.0 / 2.2));
+                float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.00583715, 0.06711056)))) - 0.5;
+                return clamp(lit + noise / 255.0 * min(dot(halo, vec3(16.0)), 1.0), 0.0, 1.0);
+            }
+
             // Dark corners, like an old lens. The first half of the slider gets darker in the shape of the frame, and the
             // second half closes in to a circle with nothing around it, like looking through the eye of a bird.
             vec3 vignette(vec3 c, float amount) {
@@ -529,6 +574,8 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                     if (uAdjust.z != 0.0) color = contrast(color, uAdjust.z);
                     if (uAdjust.w != 0.0) color = clamp(saturate(color, uAdjust.w), 0.0, 1.0);
                     if (uMixing != 0.0) color = mixColours(clamp(color, 0.0, 1.0));
+                    if (uShine) { outColor = vec4(shine(clamp(color, 0.0, 1.0)), 1.0); return; }
+                    if (uGlow > 0.0) color = glow(clamp(color, 0.0, 1.0), uGlow);
                     if (uVignette > 0.0) color = vignette(color, uVignette);
                 }
                 if (uBars.x > 0.0) color = filmBars(color); // on the "before" side too

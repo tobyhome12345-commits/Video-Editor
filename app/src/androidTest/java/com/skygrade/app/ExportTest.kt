@@ -56,7 +56,10 @@ class ExportTest : DeviceTest() {
 
     private fun waitForExport(): ExportState {
         waitUntil("export finished", 300_000) { vm { it.export.value !is ExportState.Running } }
-        return vm { it.export.value }!!.also { if (it is ExportState.Done) added += it.video }
+        return vm { it.export.value }!!.also {
+            if (it is ExportState.Done) added += it.video
+            if (it is ExportState.AllDone) for (clip in it.clips) (clip.state as? BatchClip.State.Saved)?.let { one -> added.add(one.video) }
+        }
     }
 
     /** Every video of ours in the album, finished or not. */
@@ -145,6 +148,57 @@ class ExportTest : DeviceTest() {
             waitUntil("cancelled after $wait ms") { vm { it.export.value == null } }
             waitUntil("nothing left after $wait ms") { albumSize() == album }
         }
+    }
+
+    /** Two good clips, one that's HDR, one that's broken, and one that was picked twice. */
+    @Test fun severalClips_getTheSameLook_andABadOneDoesntStopTheRest() {
+        val first = addToGallery("portrait.mp4")
+        val second = addToGallery("wide_gamut_tag.mp4")
+        val before = hash(first) to hash(second)
+        openAndWait(first)
+        vm { it.setAdjust(Tool.Exposure, 0.4f); it.setAdjust(Tool.Saturation, 0.3f); it.trimTo(500, 1500, true); it.trimTo(500, 1500, false) }
+        find(By.desc("Export lots of clips")).click()
+        find(By.text("Choose more clips"))
+        shot("39_batch_start")
+        vm { it.addToBatch(listOf(second, addToGallery("hdr_label.mp4"), copyToApp("broken.mp4"), copyToApp("portrait.mp4"))) }
+        fun ready() = vm { it.export.value } as ExportState.Ready
+        waitUntil("clips read") { ready().clips.run { size == 4 && all { it.ready } } }
+        assertEquals("HDR", (ready().clips[2].state as BatchClip.State.Failed).error.code)
+        assertTrue("${ready().clips[3]}", ready().clips[3].state is BatchClip.State.Failed)
+        assertTrue("room for ${ready()}", ready().free > ready().clips.sumOf { it.space } && ready().clips[1].space > 0)
+        shot("40_batch_ready")
+
+        find(By.text("Export 2 clips")).click()
+        find(By.text("Exporting clip 1 of 2"), 5_000)
+        shot("41_batch_exporting")
+        val clips = (waitForExport() as ExportState.AllDone).clips
+        find(By.text("2 of 4 videos saved"))
+        shot("42_batch_saved")
+        val saved = clips.take(2).map { (it.state as BatchClip.State.Saved).video }
+        assertTrue("trimmed to ${duration(saved[0])}", abs(duration(saved[0]) - 1000) < 120)
+        assertTrue("not trimmed: ${duration(saved[1])}", abs(duration(saved[1]) - duration(second)) < 120)
+        val look = vm { it.adjust.value }
+        listOf(first, second).forEachIndexed { i, source ->
+            val was = frame(source, if (i == 0) 1000 else 500)
+            val now = frame(saved[i], 500)
+            assertEquals(was.width to was.height, now.width to now.height)
+            val error = difference(was, now, 0f, 1f) { grade(colour(it), null, look) }
+            assertTrue("colours of clip ${i + 1} are off by $error of 255", error < 6.0)
+        }
+        assertEquals("the original files must never change", before, hash(first) to hash(second))
+
+        // Stopping halfway keeps what's finished.
+        find(By.text("Keep editing")).click()
+        waitUntilNotBlack()
+        val album = albumSize()
+        vm { it.openBatch(); it.addToBatch(listOf(second)) }
+        waitUntil("clips read again") { ready().clips.all { it.ready } }
+        vm { it.startBatch() }
+        waitUntil("on to the second", 120_000) { vm { (it.export.value as? ExportState.Running)?.at } == 2 }
+        vm { it.cancelExport() }
+        waitForExport()
+        find(By.text("1 of 2 videos saved"))
+        waitUntil("only the finished one is there") { albumSize() == album + 1 }
     }
 
     @Test fun filmBars_lookRight_andACropMakesTheVideoWider() {

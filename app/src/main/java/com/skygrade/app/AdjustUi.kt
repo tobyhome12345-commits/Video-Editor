@@ -52,7 +52,7 @@ import com.skygrade.app.grade.Trim
 private enum class Tab(val label: String, val icon: Int, val weight: Float = 1f, val tools: List<Tool> = emptyList()) {
     Steady("Steady", R.drawable.ic_steady),
     Luts("LUTs", R.drawable.ic_look),
-    Light("Light", R.drawable.ic_light, tools = listOf(Tool.Exposure, Tool.Contrast, Tool.Highlights, Tool.Shadows, Tool.Vignette)),
+    Light("Light", R.drawable.ic_light, tools = listOf(Tool.Exposure, Tool.Contrast, Tool.Highlights, Tool.Shadows, Tool.Vignette, Tool.Glow)),
     Colour("Colour", R.drawable.ic_colour, tools = listOf(Tool.Strength, Tool.Saturation, Tool.Warmth)),
     OneColour("One colour", R.drawable.ic_one_colour, 1.4f),
     Bars("Bars", R.drawable.ic_bars),
@@ -306,7 +306,7 @@ private fun ToolButton(item: Item, selected: Boolean, modifier: Modifier, onClic
 private fun ToolSlider(tool: Tool, name: String, value: Float, onChange: (Float) -> Unit, onAdjusting: (Boolean) -> Unit) {
     val reset = rememberSmoothReset(value, onChange)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        // Strength and vignette fill from the left. The others fill from the middle, where nothing changes.
+        // Strength, vignette and glow fill from the left. The others fill from the middle, where nothing changes.
         ValueSlider(
             name, value, tool.min..tool.max, tool.default, tool.text(value), tool::snap, reset, Modifier.weight(1f),
             fillFrom = if (tool.oneWay) 0f else tool.default, marked = !tool.oneWay, onChange, onAdjusting,

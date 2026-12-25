@@ -25,7 +25,7 @@ class ExportService : Service() {
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_play)
-            .setContentTitle("Exporting your video")
+            .setContentTitle(intent?.getStringExtra(TITLE) ?: "Exporting your video")
             .setContentIntent(open)
             .setOngoing(true)
             .build()
@@ -48,10 +48,13 @@ class ExportService : Service() {
 
     companion object {
         private const val CHANNEL = "export"
+        private const val TITLE = "title"
 
         // The app is on screen when an export starts, so a plain start is allowed. If Android still says no,
         // the export simply runs without it.
-        fun start(context: Context) { runCatching { context.startService(Intent(context, ExportService::class.java)) } }
+        fun start(context: Context, title: String) {
+            runCatching { context.startService(Intent(context, ExportService::class.java).putExtra(TITLE, title)) }
+        }
         fun stop(context: Context) { context.stopService(Intent(context, ExportService::class.java)) }
     }
 }

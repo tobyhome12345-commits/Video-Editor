@@ -53,7 +53,10 @@ class GradeEffectTest {
     }
 
     /** Every 10-bit level on x, with the channels running in different directions. */
-    private fun input(x: Int, y: Int) = intArrayOf(x, (x * 7 + y * rowStep) % 1024, 1023 - x)
+    private fun input(x: Int, y: Int) = scene?.invoke(x, y) ?: intArrayOf(x, (x * 7 + y * rowStep) % 1024, 1023 - x)
+
+    /** Something else to draw, if a test needs it. */
+    private var scene: ((Int, Int) -> IntArray)? = null
 
     /** How different one row is from the next. */
     private var rowStep = 300
@@ -240,6 +243,58 @@ class GradeEffectTest {
         val export = draw(w, h, rows)
         for (y in 0 until rows) for (x in 0 until w) for (c in 0..2)
             assertEquals("crop, x=$x, y=$y", preview[(y + (h - rows) / 2) * w + x][c].toFloat(), export[y * w + x][c].toFloat(), 5f)
+    }
+
+    /** An orange lamp in the dark. */
+    @Test fun glowSpreadsLight_andOnlyFromWhatsBright() {
+        val w = 640
+        val h = 360
+        val lamp = intArrayOf(1023, 700, 300)
+        settings.split = 0f
+        scene = { x, y -> if (x in 300 until 340 && y in 160 until 200) lamp else intArrayOf(120, 120, 120) }
+        var before = 0
+        for (amount in listOf(0f, 0.2f, 0.5f, 1f)) {
+            settings.adjustments = Adjustments(glow = amount)
+            val out = draw(w, h, h)
+            fun at(x: Int, y: Int) = out[y * w + x]
+            val near = at(290, 180)
+            if (amount == 0f) assertArrayEquals(scene!!(290, 180), near)
+            else assertTrue("$amount: ${java.util.Arrays.toString(near)} next to the lamp, after $before", near[0] > before + 15)
+            before = near[0]
+            if (amount == 0.2f) assertTrue("a bit of the slider is already ${java.util.Arrays.toString(near)}", near[0] < 330)
+            if (amount > 0f) {
+                assertTrue("orange light: ${java.util.Arrays.toString(near)}", near[0] > near[1] && near[1] > near[2])
+                assertTrue("it fades out", near[0] > at(270, 180)[0] && at(270, 180)[0] > at(200, 180)[0])
+                for (c in 0..2) {
+                    assertEquals("the same all around", near[c].toFloat(), at(349, 180)[c].toFloat(), 8f)
+                    assertEquals("the same up and down", at(320, 150)[c].toFloat(), at(320, 209)[c].toFloat(), 8f)
+                }
+                assertTrue("the lamp is still a lamp: ${java.util.Arrays.toString(at(320, 180))}", at(320, 180)[0] >= 1015 && at(320, 180)[2] < 700)
+            }
+        }
+        // The left side of the before/after line stays as it was filmed.
+        settings.split = 0.5f
+        assertArrayEquals(scene!!(290, 180), draw(w, h, h)[180 * w + 290])
+        settings.split = 0f
+
+        // A crop in the saved video glows just like the preview's.
+        settings.bars = BarMove(FilmBars(BarStyle.Crop, BarSize.Cinema))
+        val rows = BarSize.Cinema.rows(w, h)
+        val preview = draw(w, h, h)
+        settings.crop = true
+        val export = draw(w, h, rows)
+        for (y in 4 until rows - 4 step 3) for (x in 0 until w step 3) for (c in 0..2)
+            assertEquals("crop, x=$x, y=$y", preview[(y + (h - rows) / 2) * w + x][c].toFloat(), export[y * w + x][c].toFloat(), 8f)
+        settings.crop = false
+        settings.bars = BarMove(FilmBars())
+
+        // Nothing here is bright, so nothing changes at all.
+        scene = { x, _ -> intArrayOf(100 + x / 2, 400, 300) }
+        for (film in Film.entries) {
+            settings.film = film
+            val out = draw(w, h, h)
+            for (x in 0 until w step 5) for (c in 0..2) assertEquals("$film, x=$x", scene!!(x, 0)[c].toFloat(), out[100 * w + x][c].toFloat(), 2f)
+        }
     }
 
     @Test fun hdrClipsAreLeftAlone() {

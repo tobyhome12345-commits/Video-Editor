@@ -33,7 +33,7 @@ class PlaybackTest : DeviceTest() {
             if (!again && vm { it.state.value.error?.code } == "IO_FILE_NOT_FOUND") { again = true; find(By.text("Try again")).click() }
             vm { it.state.value.run { playing && !loading && error == null } && it.player.currentPosition > 300 }
         }
-        find(By.textContains("3840 × 2160"))
+        find(By.textContains("4K · "))
         find(By.textContains("29.97 fps"))
         shot("2_playing_4k")
 

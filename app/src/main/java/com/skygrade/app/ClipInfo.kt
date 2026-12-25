@@ -3,8 +3,10 @@ package com.skygrade.app
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.transformer.ExportException
+import com.skygrade.app.grade.NoVideoException
 import com.skygrade.app.grade.NotEnoughSpaceException
 import java.util.Locale
 import kotlin.math.abs
@@ -104,6 +106,16 @@ fun describePlaybackError(code: Int, format: Format?): ClipError {
         else -> ClipError("Something went wrong with this clip", "Try again, or pick a different clip.", name, canRetry = true)
     }
 }
+
+/** Why a clip couldn't even be looked at. */
+fun describeReadError(error: Throwable): ClipError = when (error) {
+    is NoVideoException -> ClipError("There's no video in it", "This file has no video that the app can read.", "NO_VIDEO_TRACK")
+    is ParserException -> describePlaybackError(PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, null)
+    else -> describePlaybackError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, null)
+}
+
+/** For a clip that can't get the look of the one that's open. */
+val HdrInBatch = ClipError("It's an HDR clip", "LUTs and sliders aren't made for HDR, so it can't get this look.", "HDR")
 
 fun describeExportError(error: Throwable, format: Format?): ClipError {
     val clip = format?.summary()?.let { " ($it)" } ?: ""

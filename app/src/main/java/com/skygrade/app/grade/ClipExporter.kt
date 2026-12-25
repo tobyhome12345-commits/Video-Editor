@@ -69,7 +69,7 @@ class ClipExporter(private val context: Context) {
         val length = trim?.length ?: durationMs
         val bitrate = bitrate(source, format, durationMs)
         withContext(Dispatchers.IO) {
-            val needed = (bitrate + AUDIO_BITRATE) / 8 * length / 1000 * 11 / 10 + SPARE_BYTES
+            val needed = copySize(bitrate, length) + SPARE_BYTES
             if (Environment.getExternalStorageDirectory().usableSpace < needed) throw NotEnoughSpaceException(needed)
         }
         // Kept outside the block that makes it, which gives nothing back if the user cancels at that very moment.
@@ -98,6 +98,14 @@ class ClipExporter(private val context: Context) {
             throw e
         }
     }
+
+    /** About how big the copy of a clip will be. */
+    suspend fun size(source: Uri, facts: ClipFacts, length: Long): Long = copySize(bitrate(source, facts.format, facts.durationMs), length)
+
+    /** How much there's room for. */
+    fun free(): Long = (Environment.getExternalStorageDirectory().usableSpace - SPARE_BYTES).coerceAtLeast(0)
+
+    private fun copySize(bitrate: Int, length: Long) = (bitrate + AUDIO_BITRATE) / 8 * length / 1000 * 11 / 10
 
     private suspend fun transform(
         source: Uri, trim: Trim?, look: GradeSettings, bitrate: Int, tenBitLevel: Int?, path: String, onProgress: (Float) -> Unit,
@@ -161,9 +169,7 @@ class ClipExporter(private val context: Context) {
 
     /** At least as much data per second as the original, so the copy doesn't lose detail. */
     private suspend fun bitrate(source: Uri, format: Format, durationMs: Long): Int {
-        val bytes = withContext(Dispatchers.IO) {
-            runCatching { context.contentResolver.openAssetFileDescriptor(source, "r")?.use { it.length } }.getOrNull() ?: 0
-        }
+        val bytes = withContext(Dispatchers.IO) { bytes(context, source) }
         val original = if (bytes > 0 && durationMs > 0) bytes * 8000 / durationMs else 0
         val fps = if (format.frameRate > 0) format.frameRate else 30f
         val good = (format.width.toLong() * format.height * fps * 0.14f).toLong()

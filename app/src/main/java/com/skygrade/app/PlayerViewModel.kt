@@ -32,6 +32,7 @@ import com.skygrade.app.grade.BarMove
 import com.skygrade.app.grade.BarSize
 import com.skygrade.app.grade.BarStyle
 import com.skygrade.app.grade.ClipExporter
+import com.skygrade.app.grade.ClipFacts
 import com.skygrade.app.grade.ColourMix
 import com.skygrade.app.grade.CubeLut
 import com.skygrade.app.grade.Film
@@ -49,7 +50,9 @@ import com.skygrade.app.grade.LutPreviews
 import com.skygrade.app.grade.Steady
 import com.skygrade.app.grade.Tool
 import com.skygrade.app.grade.Trim
+import com.skygrade.app.grade.bytes
 import com.skygrade.app.grade.isTenBit
+import com.skygrade.app.grade.readFacts
 import com.skygrade.app.gyro.GyroInfo
 import com.skygrade.app.gyro.GyroReader
 import com.skygrade.app.gyro.Lens
@@ -541,30 +544,10 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         val state = _state.value
         val format = videoFormat
         if (state.uri == null || format == null || state.durationMs <= 0 || exportJob?.isActive == true) return
-        pause()
-        settle()
-        _export.value = ExportState.Running(0f)
-        exportJob = viewModelScope.launch {
-            val app = getApplication<Application>()
-            ExportService.start(app)
+        exporting("Exporting your video") {
             try {
-                lutJob?.join()
-                stabJob?.join()
-                // A copy, so nothing can change the look halfway. The before side stays out of it.
-                val look = GradeSettings().also {
-                    it.lut = grade.lut // without any fade
-                    it.adjustments = grade.adjustments
-                    it.bars = grade.bars
-                    it.crop = true
-                    it.bypass = grade.bypass
-                    it.film = grade.film
-                    it.steady = grade.steady
-                    it.turn = grade.turn
-                }
                 val cropped = _bars.value.crops(state.aspect)
-                // Phones have a limited number of 4K decoders, so lend the player's to the export.
-                player.stop()
-                val saved = ClipExporter(app).export(state.uri, exportName(state.name), format, state.durationMs, _trim.value, look) {
+                val saved = ClipExporter(getApplication()).export(state.uri, exportName(state.name), format, state.durationMs, _trim.value, lookNow()) {
                     _export.value = ExportState.Running(it)
                 }
                 _export.value = ExportState.Done(saved.uri, when {
@@ -578,6 +561,41 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             } catch (e: Exception) {
                 Log.e("SkyGrade", "Export failed", e)
                 _export.value = ExportState.Failed(describeExportError(e, format))
+            }
+        }
+    }
+
+    /** A copy, so nothing can change the look halfway. The before side stays out of it. */
+    private fun lookNow() = GradeSettings().also {
+        it.lut = grade.lut // without any fade
+        it.adjustments = grade.adjustments
+        it.bars = grade.bars
+        it.crop = true
+        it.bypass = grade.bypass
+        it.film = grade.film
+        it.steady = grade.steady
+        it.turn = grade.turn
+    }
+
+    /** Runs [work] with everything an export needs, and gives it all back to the player afterwards. */
+    private fun exporting(notice: String, first: ExportState.Running = ExportState.Running(0f), work: suspend () -> Unit) {
+        pause()
+        settle()
+        _export.value = first
+        exportJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            ExportService.start(app, notice)
+            try {
+                try {
+                    lutJob?.join()
+                    stabJob?.join()
+                } catch (e: CancellationException) {
+                    _export.value = null
+                    throw e
+                }
+                // Phones have a limited number of 4K decoders, so lend the player's to the export.
+                player.stop()
+                work()
             } finally {
                 ExportService.stop(app)
                 if (!released) {
@@ -590,7 +608,147 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     fun cancelExport() { exportJob?.cancel() }
 
-    fun dismissExport() { if (_export.value !is ExportState.Running) _export.value = null }
+    fun dismissExport() {
+        if (_export.value is ExportState.Running) return
+        batchJob?.cancel()
+        _export.value = null
+    }
+
+    private var batchJob: Job? = null
+
+    /** Shows the list of clips to export together. The one that's open is the first. */
+    fun openBatch() {
+        val state = _state.value
+        val format = videoFormat
+        if (state.uri == null || format == null || state.durationMs <= 0 || _export.value != null) return
+        pause()
+        settle()
+        val trim = _trim.value
+        _export.value = ExportState.Ready(
+            listOf(BatchClip(state.uri, state.name, lengthMs = trim?.length ?: state.durationMs)),
+            steady = state.film.gyro && _stab.value.on, trimmed = trim != null, hdr = grade.bypass,
+        )
+        readBatch()
+    }
+
+    fun addToBatch(uris: List<Uri>) {
+        updateBatch { ready ->
+            val new = uris.distinct().filter { uri -> ready.clips.none { it.uri == uri } }
+            ready.copy(clips = ready.clips + new.map { BatchClip(it, "") })
+        }
+        readBatch()
+    }
+
+    fun removeFromBatch(clip: BatchClip) = updateBatch { ready -> ready.copy(clips = ready.clips.filter { it.uri != clip.uri }) }
+
+    private fun updateBatch(change: (ExportState.Ready) -> ExportState.Ready) = _export.update { if (it is ExportState.Ready) change(it) else it }
+
+    /** Looks at the clips that were added, one by one. */
+    private fun readBatch() {
+        if (batchJob?.isActive == true) return
+        batchJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            val exporter = ClipExporter(app)
+            val free = withContext(Dispatchers.IO) { exporter.free() }
+            updateBatch { it.copy(free = free) }
+            while (true) {
+                val clip = (_export.value as? ExportState.Ready)?.clips?.find { !it.ready } ?: break
+                val open = clip.uri == _state.value.uri
+                val read = withContext(Dispatchers.IO) {
+                    val named = clip.copy(name = displayName(clip.uri), still = thumbnail(clip.uri))
+                    try {
+                        val facts = if (open) ClipFacts(checkNotNull(videoFormat), _state.value.durationMs, bytes(app, clip.uri)) else readFacts(app, clip.uri)
+                        val length = if (open) clip.lengthMs else facts.durationMs
+                        named.copy(facts = facts, lengthMs = length, space = exporter.size(clip.uri, facts, length),
+                            state = if (!grade.bypass && grade.isHdr(facts.format.colorInfo)) BatchClip.State.Failed(HdrInBatch) else BatchClip.State.Waiting)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w("SkyGrade", "Couldn't read a clip", e)
+                        named.copy(state = BatchClip.State.Failed(describeReadError(e)))
+                    }
+                }
+                updateBatch { ready ->
+                    // The same video can come from two places, with two addresses. Once is enough.
+                    val bytes = read.facts?.bytes ?: 0
+                    val twice = bytes > 0 && ready.clips.any { it.uri != read.uri && it.facts?.bytes == bytes }
+                    ready.copy(clips = if (twice) ready.clips.filter { it.uri != read.uri } else ready.clips.map { if (it.uri == read.uri) read else it })
+                }
+            }
+        }
+    }
+
+    /** One after the other. A clip that can't be done never stops the rest. */
+    fun startBatch() {
+        val ready = _export.value as? ExportState.Ready ?: return
+        if (ready.clips.any { !it.ready } || exportJob?.isActive == true) return
+        var clips = ready.clips
+        val todo = clips.filter { it.state == BatchClip.State.Waiting }
+        if (todo.isEmpty()) return
+        val whole = todo.sumOf { it.lengthMs }.coerceAtLeast(1).toFloat()
+        exporting(if (todo.size == 1) "Exporting your video" else "Exporting ${todo.size} videos", ExportState.Running(0f, clips, 1, todo.size)) {
+            var done = 0L
+            var at = 0
+            fun show(part: Float) { _export.value = ExportState.Running(part / whole, clips, at, todo.size) }
+            fun mark(clip: BatchClip, state: BatchClip.State) {
+                clips = clips.map { if (it.uri == clip.uri) it.copy(state = state) else it }
+                show(done.toFloat())
+            }
+            try {
+                for (clip in todo) {
+                    at++
+                    mark(clip, BatchClip.State.Working)
+                    val result = try {
+                        exportOne(clip, ready.steady) { show(done + it * clip.lengthMs) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e("SkyGrade", "Export of one of several failed", e)
+                        BatchClip.State.Failed(describeExportError(e, clip.facts?.format))
+                    }
+                    done += clip.lengthMs
+                    mark(clip, result)
+                }
+                _export.value = ExportState.AllDone(clips)
+            } catch (e: CancellationException) {
+                // The finished ones are real videos in the gallery, so say so.
+                _export.value = if (clips.none { it.state is BatchClip.State.Saved }) null
+                    else ExportState.AllDone(clips.map { if (it.state == BatchClip.State.Working) it.copy(state = BatchClip.State.Waiting) else it })
+                throw e
+            }
+        }
+    }
+
+    private suspend fun exportOne(clip: BatchClip, steady: Boolean, onProgress: (Float) -> Unit): BatchClip.State.Saved {
+        val (format, duration) = checkNotNull(clip.facts)
+        val look = lookNow()
+        val open = clip.uri == _state.value.uri
+        var gyro: GyroInfo? = null
+        try {
+            if (!open) {
+                look.turn = format.rotationDegrees
+                look.steady = null
+                if (steady) {
+                    // Every clip shook in its own way.
+                    withContext(Dispatchers.IO) { gyro = gyroReader.read(clip.uri, fileName(clip.uri) ?: "clip.mp4") }
+                    look.steady = gyro?.let { steadyFor(it) }
+                }
+            }
+            val saved = ClipExporter(getApplication()).export(clip.uri, exportName(clip.name), format, duration, _trim.value.takeIf { open }, look, onProgress)
+            return BatchClip.State.Saved(saved.uri, shaky = steady && look.steady == null, eightBit = !look.bypass && format.isTenBit() && !saved.tenBit)
+        } finally {
+            gyro?.stabiliser?.close()
+        }
+    }
+
+    /** Null if there's nothing to steady it with. */
+    private suspend fun steadyFor(gyro: GyroInfo): Steady? {
+        val stabiliser = gyro.stabiliser ?: return null
+        val result = stabLock.withLock {
+            withContext(Dispatchers.Default) { stabiliser.configure(_stab.value.settings, stabStore.lens(gyro.camera)) }
+        }
+        return if (result.needsLens || result.problem != null) null else Steady(stabiliser, result.shader)
+    }
 
     private fun exportName(clip: String): String {
         val base = clip.substringBeforeLast('.').takeIf { clip.contains('.') && it.isNotBlank() }

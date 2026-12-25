@@ -2,6 +2,7 @@ package com.skygrade.app
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.provider.MediaStore
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -9,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
+import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
@@ -190,6 +192,13 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
     // LUT files have no type Android knows, so the picker has to show every file.
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), vm::importLuts)
     val importLuts = { picker.launch(arrayOf("*/*")) }
+    val moreFromGallery = rememberLauncherForActivityResult(PickMultipleVisualMedia(), vm::addToBatch)
+    val moreFromFiles = rememberLauncherForActivityResult(OpenMultipleDocuments(), vm::addToBatch)
+    // From the same place as the clip that's open.
+    val batch = BatchActions({
+        if (state.uri?.authority == MediaStore.AUTHORITY) moreFromGallery.launch(PickVisualMediaRequest(PickVisualMedia.VideoOnly))
+        else moreFromFiles.launch(arrayOf("video/*"))
+    }, vm::removeFromBatch, vm::startBatch)
     val stab by vm.stab.collectAsStateWithLifecycle()
     var advancedOpen by remember { mutableStateOf(false) }
     val busy = scrubbing || comparing || adjusting || libraryOpen || export != null || advancedOpen || stab.choosingLens
@@ -245,7 +254,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
         // There's no room for both the title and an error card in landscape.
         val showTitle = showControls && !(landscape && state.error != null)
         AnimatedVisibility(showTitle, Modifier.align(Alignment.TopCenter).onSizeChanged { if (it.height > 0) topBar = it.height }, enter = Motion.fromTop, exit = Motion.toTop) {
-            TopBar(state, vm::close, vm::startExport)
+            TopBar(state, vm::close, vm::openBatch, vm::startExport)
         }
         AnimatedVisibility(
             showControls && state.error == null,
@@ -272,7 +281,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
             val card = Modifier.animateEnterExit(scaleIn(Motion.soft(), 0.9f), scaleOut(Motion.quick(), 0.96f))
             // The size at the start is the original's.
             val details = if (bars.crops(state.aspect)) "Cropped  ·  " + state.details.substringAfter("  ·  ") else state.details
-            shownExport?.let { ExportOverlay(it, details, export != null, card, vm::cancelExport, vm::dismissExport, vm::startExport) }
+            shownExport?.let { ExportOverlay(it, details, export != null, card, batch, vm::cancelExport, vm::dismissExport, vm::startExport) }
         }
     }
 }
@@ -338,11 +347,25 @@ private fun VideoSurface(vm: PlayerViewModel, modifier: Modifier) {
     }
 }
 
+/** The usual sizes by the name everyone knows, so the rest fits too. */
+private fun shortSize(details: String): String {
+    val size = details.substringBefore(" · ")
+    val name = when (size.split(" × ").mapNotNull { it.toIntOrNull() }.sorted()) {
+        listOf(4320, 7680) -> "8K"
+        listOf(2160, 3840) -> "4K"
+        listOf(1512, 2688), listOf(1530, 2720) -> "2.7K"
+        listOf(1080, 1920) -> "1080p"
+        listOf(720, 1280) -> "720p"
+        else -> return details
+    }
+    return name + details.removePrefix(size)
+}
+
 private val barInsets
     @Composable get() = WindowInsets.safeDrawing
 
 @Composable
-private fun TopBar(state: PlayerState, onClose: () -> Unit, onExport: () -> Unit) {
+private fun TopBar(state: PlayerState, onClose: () -> Unit, onBatch: () -> Unit, onExport: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -355,13 +378,16 @@ private fun TopBar(state: PlayerState, onClose: () -> Unit, onExport: () -> Unit
         Column(Modifier.weight(1f)) {
             Text(state.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // Keeps its place while it's empty, so the picture under it doesn't shift. Closer together, so all of it fits.
-            Text(state.details.replace("  ·  ", " · "), color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(shortSize(state.details.replace("  ·  ", " · ")), color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         AnimatedVisibility(state.error == null && !state.loading, enter = Motion.popIn, exit = Motion.popOut) {
             val touch = remember { MutableInteractionSource() }
-            Button(onExport, Modifier.padding(start = 10.dp).height(40.dp).pressable(touch),
-                contentPadding = PaddingValues(horizontal = 18.dp), interactionSource = touch) {
-                Text("Export", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onBatch) { Icon(painterResource(R.drawable.ic_batch), "Export lots of clips", tint = Color.White) }
+                Button(onExport, Modifier.padding(start = 2.dp).height(40.dp).pressable(touch),
+                    contentPadding = PaddingValues(horizontal = 18.dp), interactionSource = touch) {
+                    Text("Export", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
