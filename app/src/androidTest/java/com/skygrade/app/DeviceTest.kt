@@ -64,9 +64,11 @@ abstract class DeviceTest {
         throw AssertionError("Not on screen: $by")
     }
 
-    /** Taps a slider's name, after scrolling to it if needed. */
-    protected fun pickTool(tool: Tool) {
-        val name = By.text(tool.label)
+    protected fun pickTool(tool: Tool) = pickTool(tool.label)
+
+    /** Taps a tool's name, after scrolling to it if needed. */
+    protected fun pickTool(label: String) {
+        val name = By.text(label)
         instrumentation.uiAutomation.clearCache()
         // Everything but trim scrolls, and trim is always there.
         val row = find(By.text("Trim")).visibleBounds

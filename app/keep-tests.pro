@@ -257,3 +257,10 @@
 -keep class kotlin.text.StringsKt__StringsJVMKt {
   boolean startsWith$default(java.lang.String, java.lang.String, boolean, int, java.lang.Object);
 }
+-keep class androidx.media3.common.util.Size {
+  int getHeight();
+}
+-keep class kotlin.collections.CollectionsKt___CollectionsKt {
+  float maxOrThrow(java.lang.Iterable);
+  float minOrThrow(java.lang.Iterable);
+}

@@ -15,6 +15,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -178,6 +179,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
     val luts by vm.luts.collectAsStateWithLifecycle()
     val adjust by vm.adjust.collectAsStateWithLifecycle()
     val trim by vm.trim.collectAsStateWithLifecycle()
+    val bars by vm.bars.collectAsStateWithLifecycle()
     val export by vm.export.collectAsStateWithLifecycle()
     // LUT files have no type Android knows, so the picker has to show every file.
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), vm::importLuts)
@@ -194,7 +196,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
     var bottomBar by remember(landscape) { mutableIntStateOf(0) }
 
     // In landscape the controls sit on top of the picture, so get them out of the way.
-    LaunchedEffect(controls, state.playing, busy, landscape, luts.active, adjust, stab.settings, stab.on) {
+    LaunchedEffect(controls, state.playing, busy, landscape, luts.active, adjust, bars, stab.settings, stab.on) {
         if (landscape && controls && state.playing && !busy) {
             delay(3000)
             controls = false
@@ -214,6 +216,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
         ) { controls = !controls },
         contentAlignment = Alignment.Center,
     ) {
+        val inPicture = animateFloatAsState(if (bars.on) bars.size.keep(state.aspect) else 1f, Motion.long(), label = "bars")
         if (state.error == null) {
             Box(Modifier.layout { measurable, constraints ->
                 val picture = measurable.measure(constraints)
@@ -224,7 +227,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
                 VideoSurface(vm, Modifier.fillMaxSize())
                 androidx.compose.animation.AnimatedVisibility(
                     (luts.active != null || adjust.active) && !state.hdr && !state.loading, enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.quick()),
-                ) { CompareSlider(vm, showLabels = showControls, onDragging = { comparing = it }) }
+                ) { CompareSlider(vm, showLabels = showControls, inPicture.value, onDragging = { comparing = it }) }
                 poster?.let { Poster(it, origin, ready = !state.loading, onGone = vm::clearPoster) }
             }
             // Most clips open too fast to need this, so it only shows up if there's a wait.
@@ -259,7 +262,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
                 else if (hasLuts) LutBar(luts, vm.previews, landscape, vm::selectLut, importLuts) { libraryOpen = true }
                 if (state.hdr || hasLuts) Spacer(Modifier.height(if (landscape) 4.dp else 10.dp))
                 AdjustBar(
-                    state.film.tools, adjust, luts.active != null, state.hdr, landscape, trim, state.durationMs,
+                    state.film.tools, adjust, luts.active != null, state.hdr, landscape, trim, state.durationMs, bars, vm::setBars,
                     vm::setAdjust, vm::trimTo, vm::endScrub, vm::resetTrim,
                 ) { adjusting = it }
             }) { scrubbing = it }
@@ -272,7 +275,9 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
         val shownExport = rememberLast(export)
         AnimatedVisibility(export != null, enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.quick())) {
             val card = Modifier.animateEnterExit(scaleIn(Motion.soft(), 0.9f), scaleOut(Motion.quick(), 0.96f))
-            shownExport?.let { ExportOverlay(it, state.details, export != null, card, vm::cancelExport, vm::dismissExport, vm::startExport) }
+            // The size at the start is the original's.
+            val details = if (bars.crops(state.aspect)) "Cropped  ·  " + state.details.substringAfter("  ·  ") else state.details
+            shownExport?.let { ExportOverlay(it, details, export != null, card, vm::cancelExport, vm::dismissExport, vm::startExport) }
         }
     }
 }

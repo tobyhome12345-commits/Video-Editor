@@ -6,8 +6,12 @@ import androidx.media3.common.GlTextureInfo
 import androidx.media3.common.util.GlUtil
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.skygrade.app.grade.Adjustments
+import com.skygrade.app.grade.BarMove
+import com.skygrade.app.grade.BarSize
+import com.skygrade.app.grade.BarStyle
 import com.skygrade.app.grade.CubeLut
 import com.skygrade.app.grade.Film
+import com.skygrade.app.grade.FilmBars
 import com.skygrade.app.grade.GradeSettings
 import com.skygrade.app.grade.GradeShaderProgram
 import com.skygrade.app.grade.LutFade
@@ -48,7 +52,16 @@ class GradeEffectTest {
     /** Every 10-bit level on x, with the channels running in different directions. */
     private fun input(x: Int, y: Int) = intArrayOf(x, (x * 7 + y * 300) % 1024, 1023 - x)
 
-    private fun draw(): Array<IntArray> {
+    /** A frame of another size, which may come out smaller. */
+    private fun draw(width: Int, height: Int, outHeight: Int): Array<IntArray> {
+        assertEquals(outHeight, shader.configure(width, height).height)
+        val smaller = gl.createBuffersForTexture(GlUtil.createTexture(width, outHeight, false), width, outHeight)
+        return draw(width, height, smaller, outHeight)
+    }
+
+    private fun draw() = draw(width, height, output, height)
+
+    private fun draw(width: Int, height: Int, output: GlTextureInfo, outHeight: Int): Array<IntArray> {
         val pixels = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
         for (y in 0 until height) for (x in 0 until width) {
             val (r, g, b) = input(x, y)
@@ -60,12 +73,12 @@ class GradeEffectTest {
         GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGB10_A2, width, height, 0,
             GLES30.GL_RGBA, GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, pixels)
 
-        GlUtil.focusFramebufferUsingCurrentContext(output.fboId, width, height)
+        GlUtil.focusFramebufferUsingCurrentContext(output.fboId, width, outHeight)
         shader.drawFrame(frame, 0)
-        val read = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
-        GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, read)
+        val read = ByteBuffer.allocateDirect(width * outHeight * 4).order(ByteOrder.nativeOrder())
+        GLES30.glReadPixels(0, 0, width, outHeight, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, read)
         GlUtil.checkGlError()
-        return Array(width * height) { val v = read.getInt(it * 4); intArrayOf(v and 1023, v shr 10 and 1023, v shr 20 and 1023) }
+        return Array(width * outHeight) { val v = read.getInt(it * 4); intArrayOf(v and 1023, v shr 10 and 1023, v shr 20 and 1023) }
     }
 
     @Test fun withoutALut_every10BitLevelSurvives() {
@@ -152,6 +165,41 @@ class GradeEffectTest {
         }
         // A new clip or an export never starts halfway.
         assertEquals(1f, GradeSettings().fade.amount)
+    }
+
+    @Test fun filmBarsCoverTheRightRows_andACropCutsThemOff() {
+        val w = 64
+        val h = 360
+        val rows = BarSize.Cinema.rows(w, h)
+        val bar = (h - rows) / 2
+        assertEquals(264, rows)
+        fun check(what: String, out: Array<IntArray>, y: Int, expected: (Int) -> Float) {
+            for (x in 0 until w) for (c in 0..2) assertEquals("$what, x=$x, y=$y", expected(input(x, y)[c]), out[y * w + x][c].toFloat(), 1.5f)
+        }
+        // The bars are on the "before" side too.
+        settings.split = 0.5f
+        for (style in BarStyle.entries) {
+            settings.bars = BarMove(FilmBars(style, BarSize.Cinema))
+            val out = draw(w, h, h)
+            for (y in 0 until h) {
+                val inBar = y < bar || y >= h - bar
+                if (style == BarStyle.Off || !inBar && style != BarStyle.Soft) check("$style", out, y) { it.toFloat() }
+                else if (style == BarStyle.White) check("$style", out, y) { 1023f }
+                else if (style == BarStyle.Glass) check("$style", out, y) { it * 0.25f }
+                else if (style == BarStyle.Black || style == BarStyle.Crop) check("$style", out, y) { 0f }
+            }
+            if (style == BarStyle.Soft) {
+                check("$style", out, 0) { 0f }
+                check("$style", out, h - 1) { 0f }
+                check("$style", out, h / 2) { it.toFloat() }
+                check("$style", out, bar + bar) { it.toFloat() }
+            }
+        }
+        settings.crop = true
+        settings.split = 0f
+        settings.bars = BarMove(FilmBars(BarStyle.Crop, BarSize.Cinema))
+        val out = draw(w, h, rows)
+        for (y in 0 until rows) for (x in 0 until w) assertArrayEquals("crop, x=$x, y=$y", input(x, y + bar), out[y * w + x])
     }
 
     @Test fun hdrClipsAreLeftAlone() {

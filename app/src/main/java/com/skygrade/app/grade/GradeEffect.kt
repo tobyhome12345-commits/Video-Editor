@@ -31,6 +31,11 @@ class GradeSettings {
 
     @Volatile var adjustments: Adjustments = Adjustments()
 
+    @Volatile var bars: BarMove = BarMove(FilmBars())
+
+    /** Whether [BarStyle.Crop] makes the frame smaller. The preview's frame can't change size, so there it's black. */
+    var crop: Boolean = false
+
     /** What the sliders are tuned for. */
     @Volatile var film: Film = Film.DLog
 
@@ -70,6 +75,7 @@ class GradeSettings {
  *
  * Steadying the picture comes first, in the same pass, so it's only ever resampled once.
  * Then the order is less exposure, warmth, highlights and shadows, LUT, LUT strength, more exposure, contrast, saturation.
+ * Film bars go on top of all that.
  */
 class GradeEffect(private val settings: GradeSettings) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram =
@@ -100,7 +106,18 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         Program(link(HEAD + (if (lens == null) StabShader.OFF else StabShader.VALUES + lens + StabShader.ON) + MAIN))
     }
 
-    override fun configure(inputWidth: Int, inputHeight: Int) = Size(inputWidth, inputHeight)
+    /** The size of the frames that come in. */
+    private var width = 0
+    private var height = 0
+
+    private fun crops(bars: BarMove) = settings.crop && bars.style == BarStyle.Crop
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        width = inputWidth
+        height = inputHeight
+        val size = settings.bars.takeIf(::crops)?.to ?: return Size(inputWidth, inputHeight)
+        return Size(inputWidth, size.rows(inputWidth, inputHeight))
+    }
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         val bypass = hdr || settings.bypass
@@ -126,6 +143,12 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         GLES30.glUniform1i(program.at("uFilm"), settings.film.ordinal)
         GLES30.glUniform4f(program.at("uAdjust"), adjust.strength, 2f.pow(adjust.exposure), adjust.contrast, adjust.saturation)
         GLES30.glUniform3f(program.at("uTone"), adjust.warmth, adjust.highlights, adjust.shadows)
+        val bars = settings.bars
+        val cut = bars.cut(width, height)
+        GLES30.glUniform1f(program.at("uCut"), if (crops(bars)) cut else 0f)
+        // White is far too bright in HDR.
+        val style = if (bypass && bars.style == BarStyle.White) BarStyle.Black else bars.style
+        GLES30.glUniform2f(program.at("uBars"), if (crops(bars)) 0f else cut, style.ordinal.toFloat())
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         check("draw")
         settings.drawn++
@@ -259,12 +282,14 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
     }
 
     private companion object {
-        /** One triangle big enough to cover the whole frame. */
+        /** One triangle big enough to cover the whole frame. A cropped one only shows the middle of the picture. */
         const val VERTEX = """#version 300 es
+            uniform highp float uCut; // how much of the height is gone
             out highp vec2 vPosition;
             void main() {
                 vPosition = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
                 gl_Position = vec4(vPosition * 2.0 - 1.0, 0.0, 1.0);
+                vPosition.y = 0.5 + (vPosition.y - 0.5) * (1.0 - uCut);
             }"""
 
         /** Enough for the long side of an 8K frame, for cameras that read frames sideways. */
@@ -289,6 +314,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             uniform int uFilm; // 0 D-Log M, 1 Samsung Log, 2 normal video
             uniform vec4 uAdjust; // LUT strength, exposure gain, contrast, saturation
             uniform vec3 uTone; // warmth, highlights, shadows
+            uniform vec2 uBars; // how much of the height the film bars cover, and their style
             in vec2 vPosition;
             out vec4 outColor;
             """
@@ -410,6 +436,18 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                 return mix(color, texture(lut, (p * (size - 1.0) + 0.5) / size).rgb, uAdjust.x);
             }
 
+            // 1 black, 2 white, 3 soft, 4 glass, 5 a crop that's only shown.
+            vec3 filmBars(vec3 c) {
+                float bar = uBars.x * 0.5;
+                // How far into a bar this is. Below zero is the picture.
+                float into = abs(vPosition.y - 0.5) - (0.5 - bar);
+                float on = clamp(into * float(textureSize(uFrame, 0).y) + 0.5, 0.0, 1.0);
+                if (uBars.y == 2.0) return mix(c, vec3(1.0), on);
+                if (uBars.y == 3.0) return c * (1.0 - smoothstep(-0.6 * bar, 0.6 * bar, into));
+                if (uBars.y == 4.0) return c * (1.0 - 0.75 * on);
+                return c * (1.0 - on);
+            }
+
             void main() {
                 vec4 frame = frameAt(vPosition);
                 vec3 color = frame.rgb;
@@ -425,6 +463,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                     if (uAdjust.z != 0.0) color = contrast(color, uAdjust.z);
                     if (uAdjust.w != 0.0) color = clamp(saturate(color, uAdjust.w), 0.0, 1.0);
                 }
+                if (uBars.x > 0.0) color = filmBars(color); // on the "before" side too
                 outColor = vec4(color, frame.a);
             }"""
     }

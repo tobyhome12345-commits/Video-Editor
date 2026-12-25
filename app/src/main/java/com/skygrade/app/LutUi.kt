@@ -66,10 +66,11 @@ import kotlin.math.roundToInt
 
 /**
  * The line between before (left) and after (right). The GPU does the split; this draws the line on the same spot.
+ * [height] is how much of the picture's height it covers, so it stays between film bars.
  * The position is only read while placing and drawing, so moving it never builds the screen again.
  */
 @Composable
-fun CompareSlider(vm: PlayerViewModel, showLabels: Boolean, onDragging: (Boolean) -> Unit) {
+fun CompareSlider(vm: PlayerViewModel, showLabels: Boolean, height: Float, onDragging: (Boolean) -> Unit) {
     val split = vm.split.collectAsStateWithLifecycle()
     val dragging by rememberUpdatedState(onDragging)
     var held by remember { mutableStateOf(false) }
@@ -105,7 +106,7 @@ fun CompareSlider(vm: PlayerViewModel, showLabels: Boolean, onDragging: (Boolean
         fun x() = (split.value * width).roundToInt()
         Box(
             Modifier.offset { IntOffset((x() - 1.dp.roundToPx()).coerceIn(0, width - 2.dp.roundToPx()), 0) }
-                .width(2.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.9f)),
+                .align(Alignment.CenterStart).width(2.dp).fillMaxHeight(height).background(Color.White.copy(alpha = 0.9f)),
         )
         Box(
             Modifier.align(BiasAlignment(-1f, HandleBias))
@@ -149,7 +150,7 @@ private fun SideLabel(text: String) = Text(
 /** Takes the place of the LUTs. */
 @Composable
 fun HdrNote(luts: Boolean) = Text(
-    "This is an HDR clip, so ${if (luts) "LUTs and colour sliders" else "the colour sliders"} are off. You can still trim and export it.",
+    "This is an HDR clip, so ${if (luts) "LUTs and colour sliders" else "the colour sliders"} are off. You can still add film bars, trim and export it.",
     Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Mist, fontSize = 14.sp,
 )
 

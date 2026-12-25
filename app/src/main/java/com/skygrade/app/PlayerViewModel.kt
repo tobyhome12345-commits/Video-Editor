@@ -28,9 +28,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import com.skygrade.app.grade.Adjustments
+import com.skygrade.app.grade.BarMove
+import com.skygrade.app.grade.BarSize
+import com.skygrade.app.grade.BarStyle
 import com.skygrade.app.grade.ClipExporter
 import com.skygrade.app.grade.CubeLut
 import com.skygrade.app.grade.Film
+import com.skygrade.app.grade.FilmBars
 import com.skygrade.app.grade.GradeEffect
 import com.skygrade.app.grade.GradeRenderersFactory
 import com.skygrade.app.grade.GradeSettings
@@ -156,6 +160,11 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             ?.foldIndexed(Adjustments()) { i, all, value -> all.with(Tool.entries[i], value) } ?: Adjustments())
     val adjust = _adjust.asStateFlow()
 
+    private val _bars = MutableStateFlow(
+        saved.get<IntArray>(KEY_BARS)?.let { FilmBars(BarStyle.entries[it[0]], BarSize.entries[it[1]]) } ?: FilmBars())
+    val bars = _bars.asStateFlow()
+    private var barsJob: Job? = null
+
     /** The part of the clip to keep, or null for all of it. */
     private val _trim = MutableStateFlow(saved.get<LongArray>(KEY_TRIM)?.let { Trim(it[0], it[1]) })
     val trim = _trim.asStateFlow()
@@ -227,6 +236,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     init {
         grade.split = _split.value
         grade.adjustments = _adjust.value
+        grade.bars = BarMove(_bars.value)
         grade.film = film
         loadLuts(saved[KEY_LUT])
         saved.get<Uri>(KEY_URI)?.let { open(it, saved[KEY_POSITION] ?: 0L, play = false) }
@@ -539,11 +549,14 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 val look = GradeSettings().also {
                     it.lut = grade.lut // without any fade
                     it.adjustments = grade.adjustments
+                    it.bars = grade.bars
+                    it.crop = true
                     it.bypass = grade.bypass
                     it.film = grade.film
                     it.steady = grade.steady
                     it.turn = grade.turn
                 }
+                val cropped = _bars.value.crops(state.aspect)
                 // Phones have a limited number of 4K decoders, so lend the player's to the export.
                 player.stop()
                 val saved = ClipExporter(app).export(state.uri, exportName(state.name), format, state.durationMs, _trim.value, look) {
@@ -553,7 +566,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                     grade.bypass || !format.isTenBit() -> null
                     saved.tenBit -> "It kept its full 10-bit colour."
                     else -> "This phone saved it with 8-bit colour."
-                })
+                }, cropped = cropped)
             } catch (e: CancellationException) {
                 _export.value = null
                 throw e
@@ -678,6 +691,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         _poster.value = null
         fadeJob?.cancel()
         grade.lut = grade.fade.to
+        barsJob?.cancel()
+        grade.bars = BarMove(_bars.value)
         if (sweepJob?.isActive == true) {
             sweepJob?.cancel()
             showSplit(sweepHome)
@@ -721,6 +736,28 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     fun setAdjust(tool: Tool, value: Float) {
         changeAdjust(_adjust.value.with(tool, value.coerceIn(tool.min, tool.max)))
         redraw()
+    }
+
+    /** The bars slide in, out, or to their new size. */
+    fun setBars(new: FilmBars) {
+        if (new == _bars.value) return
+        _bars.value = new
+        saved[KEY_BARS] = intArrayOf(new.style.ordinal, new.size.ordinal)
+        barsJob?.cancel()
+        val now = grade.bars
+        val from = if (now.part >= 0.5f) now.to else now.from
+        val to = new.size.takeIf { new.on }
+        if (from == to || !canAnimateVideo()) {
+            grade.bars = BarMove(new)
+            redraw()
+            return
+        }
+        // Bars on their way out keep their look.
+        val style = if (new.on) new.style else now.style
+        barsJob = viewModelScope.launch {
+            animateVideo(Motion.LONG) { grade.bars = BarMove(style, to, from, it) }
+            grade.bars = BarMove(new)
+        }
     }
 
     private fun changeAdjust(new: Adjustments) {
@@ -906,6 +943,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         const val KEY_SPLIT = "split"
         const val KEY_ADJUST = "adjust"
         const val KEY_TRIM = "trim"
+        const val KEY_BARS = "bars"
         const val MIN_TRIM_MS = 500L
     }
 }

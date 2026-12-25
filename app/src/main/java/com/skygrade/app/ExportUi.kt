@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.sp
 sealed interface ExportState {
     data class Running(val progress: Float) : ExportState
     /** [colour] says how it was saved, for clips where that matters. */
-    data class Done(val video: Uri, val colour: String? = null) : ExportState
+    data class Done(val video: Uri, val colour: String? = null, val cropped: Boolean = false) : ExportState
     data class Failed(val error: ClipError) : ExportState
 }
 
@@ -77,7 +77,7 @@ private fun Done(export: ExportState.Done, onDismiss: () -> Unit) {
     val context = LocalContext.current
     Text("Saved to your gallery", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
     Spacer(Modifier.height(6.dp))
-    Text(listOfNotNull("It's in the SkyGrade album.", export.colour, "Your original video hasn't changed.").joinToString(" "),
+    Text(listOfNotNull("It's in the SkyGrade album.", export.colour, if (export.cropped) "The top and bottom are cropped off." else null, "Your original video hasn't changed.").joinToString(" "),
         color = Mist, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
     Spacer(Modifier.height(24.dp))
     val button = Modifier.fillMaxWidth().height(52.dp)

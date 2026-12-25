@@ -4,12 +4,16 @@ import android.content.ContentResolver
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
+import com.skygrade.app.grade.BarSize
+import com.skygrade.app.grade.BarStyle
 import com.skygrade.app.grade.CubeLut
+import com.skygrade.app.grade.FilmBars
 import com.skygrade.app.grade.Tool
 import org.junit.Assert.*
 import org.junit.Test
@@ -138,6 +142,50 @@ class ExportTest : DeviceTest() {
             waitUntil("cancelled after $wait ms") { vm { it.export.value == null } }
             waitUntil("nothing left after $wait ms") { albumSize() == album }
         }
+    }
+
+    @Test fun filmBars_lookRight_andACropMakesTheVideoWider() {
+        openAndWait(addToGallery("flight_4k_8bit.mp4"))
+        val original = picture()
+        pickTool("Film bars")
+        // Only the top 8% of what picture() sees is a bar, on both sides of the before/after line.
+        fun bar() = picture().let { p -> listOf(0.25f, 0.75f).map { colour(p.getPixel((p.width * it).toInt(), p.height * 3 / 100))[1] } }
+        find(By.text("Cinema")).click()
+        waitUntil("a size turns the bars on") { vm { it.bars.value } == FilmBars(BarStyle.Black, BarSize.Cinema) }
+        for (style in BarStyle.entries) if (style != BarStyle.Off) {
+            find(By.text(style.label)).click()
+            waitForPicture("$style bars") { if (style == BarStyle.White) bar().min() > 0.95f else bar().max() < 0.2f }
+            shot("36_bars_${style.name}")
+            // Soft ones reach a bit into it, on purpose.
+            if (style != BarStyle.Soft) assertTrue("$style changed the picture", difference(original, picture(), 0.02f, 0.98f) < 1.5)
+        }
+        find(By.text("Ultra")).click()
+        waitUntil("Ultra") { vm { it.bars.value } == FilmBars(BarStyle.Crop, BarSize.Ultra) }
+        scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        waitUntil("landscape") { device.displayWidth > device.displayHeight }
+        find(By.text("Glass")).click()
+        shot("37_bars_landscape")
+        scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+        waitUntil("portrait") { device.displayWidth < device.displayHeight }
+        find(By.text("Off")).click()
+        waitForPicture("bars gone") { bar().min() > 0.2f }
+
+        // An upright clip gets bars that are as big a part of it.
+        val source = addToGallery("portrait.mp4")
+        openAndWait(source)
+        pickTool("Film bars")
+        find(By.text("Crop")).click()
+        find(By.text("Cinema")).click()
+        vm { it.trimTo(500, 2000, true); it.startExport() }
+        val saved = (waitForExport() as ExportState.Done).video
+        find(By.textContains("The top and bottom are cropped off."))
+        val was = frame(source, 1000)
+        val now = frame(saved, 500)
+        assertEquals(1080 to 1432, now.width to now.height)
+        save("38_cropped", now)
+        val same = android.graphics.Bitmap.createBitmap(was, 0, (1920 - 1432) / 2, 1080, 1432)
+        val error = difference(same, now, 0f, 1f)
+        assertTrue("the cropped picture is off by $error of 255", error < 6.0)
     }
 
     @Test fun otherClips_exportAtFullSize_orSayWhyNot() {
