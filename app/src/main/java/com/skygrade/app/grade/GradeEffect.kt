@@ -434,8 +434,12 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                 return grey + away * (1.0 + most * (1.0 - exp(-more / most)));
             }
 
-            // Where the single colours sit on the colour wheel. The same as in ColourMix.kt.
-            const float HUES[7] = float[7](25.0, 58.0, 95.0, 138.0, 200.0, 255.0, 318.0);
+            // How much a hue takes from the change to a colour that sits at [middle], this far from the ones around it.
+            // The places are the same as in ColourMix.kt. As an array, they made the whole picture black on some old drivers.
+            vec3 near(float hue, float middle, float before, float after, vec3 change) {
+                float away = mod(hue - middle + 180.0, 360.0) - 180.0;
+                return change * smoothstep(0.0, 1.0, 1.0 - abs(away) / (away > 0.0 ? after : before));
+            }
 
             // Changes some colours and leaves the others alone. It works in Oklab, where a colour that gets richer or
             // brighter still looks like the same colour. Each one blends smoothly into the next, and greys never change.
@@ -452,12 +456,10 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                 float strong = length(lab.yz);
                 if (strong < 1e-5) return c;
                 float hue = degrees(atan(lab.z, lab.y));
-                vec3 change = vec3(0.0);
-                for (int i = 0; i < 7; i++) {
-                    float away = mod(hue - HUES[i] + 180.0, 360.0) - 180.0;
-                    float gap = away > 0.0 ? mod(HUES[(i + 1) % 7] - HUES[i], 360.0) : mod(HUES[i] - HUES[(i + 6) % 7], 360.0);
-                    change += uMix[i] * smoothstep(0.0, 1.0, 1.0 - abs(away) / gap);
-                }
+                vec3 change = near(hue, 25.0, 67.0, 33.0, uMix[0]) + near(hue, 58.0, 33.0, 37.0, uMix[1])
+                    + near(hue, 95.0, 37.0, 43.0, uMix[2]) + near(hue, 138.0, 43.0, 62.0, uMix[3])
+                    + near(hue, 200.0, 62.0, 55.0, uMix[4]) + near(hue, 255.0, 55.0, 63.0, uMix[5])
+                    + near(hue, 318.0, 63.0, 67.0, uMix[6]);
                 // Pale log needs less colour before it counts as one.
                 float coloured = smoothstep(0.0, uFilm == 2 ? 0.07 : mix(0.035, 0.07, lutOn()), strong);
                 float light = lab.x * (1.0 + change.z * coloured * (change.z > 0.0 ? 0.9 * (1.0 - lab.x) : 0.35));
