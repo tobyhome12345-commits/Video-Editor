@@ -69,7 +69,7 @@ class GradeSettings {
  * SDR clips (log footage counts as SDR), so there's no colour conversion before the lookup.
  *
  * Steadying the picture comes first, in the same pass, so it's only ever resampled once.
- * Then the order is exposure, LUT, LUT strength, contrast, saturation.
+ * Then the order is less exposure, warmth, highlights and shadows, LUT, LUT strength, more exposure, contrast, saturation.
  */
 class GradeEffect(private val settings: GradeSettings) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram =
@@ -125,6 +125,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         GLES30.glUniform1f(program.at("uSplit"), settings.split)
         GLES30.glUniform1i(program.at("uFilm"), settings.film.ordinal)
         GLES30.glUniform4f(program.at("uAdjust"), adjust.strength, 2f.pow(adjust.exposure), adjust.contrast, adjust.saturation)
+        GLES30.glUniform3f(program.at("uTone"), adjust.warmth, adjust.highlights, adjust.shadows)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         check("draw")
         settings.drawn++
@@ -287,6 +288,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             uniform float uSplit;
             uniform int uFilm; // 0 D-Log M, 1 Samsung Log, 2 normal video
             uniform vec4 uAdjust; // LUT strength, exposure gain, contrast, saturation
+            uniform vec3 uTone; // warmth, highlights, shadows
             in vec2 vPosition;
             out vec4 outColor;
             """
@@ -314,6 +316,46 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                 if (uFilm == 1) return samsungToCode(samsungToLight(code) * gain);
                 if (uFilm == 2) return code * pow(gain, 1.0 / 2.2);
                 return toCode(toLight(code) * gain);
+            }
+
+            // Any film to light, where 1 is the brightest it can hold, and back.
+            vec3 toLinear(vec3 code) {
+                return uFilm == 0 ? toLight(code) : uFilm == 1 ? samsungToLight(code) / 12.0 : pow(code, vec3(2.2));
+            }
+            vec3 fromLinear(vec3 light) {
+                return uFilm == 0 ? toCode(light) : uFilm == 1 ? samsungToCode(light * 12.0) : pow(light, vec3(1.0 / 2.2));
+            }
+
+            // Changes the light itself, like the camera's white balance, so all of the picture warms up evenly. Grey stays
+            // as bright, and white eases back to white, so clouds don't turn orange. The numbers are how many stops
+            // red, green and blue get. Samsung Log's colours are further apart, so without the bit of green, blue skies turn pink.
+            vec3 warm(vec3 code, float amount) {
+                vec3 stops = uFilm == 0 ? vec3(0.40, 0.0, -0.52) : uFilm == 1 ? vec3(0.42, 0.06, -0.58) : vec3(0.46, 0.02, -0.62);
+                vec3 gain = exp2(stops * amount * (amount < 0.0 ? 0.7 : 1.0)); // blue looks stronger than orange
+                gain /= dot(gain, vec3(0.2126, 0.7152, 0.0722));
+                vec3 light = toLinear(code);
+                return fromLinear(light * gain / (1.0 + max(light, 0.0) * (gain - 1.0)));
+            }
+
+            // A smooth hill from 0 to 1 and back between two levels.
+            float hill(float level, vec2 ends) {
+                float t = clamp((level - ends.x) / (ends.y - ends.x), 0.0, 1.0);
+                return 16.0 * t * t * (1.0 - t) * (1.0 - t);
+            }
+
+            // Moves the bright and the dark part of the picture on their own. Black, white and the middle stay in place, and
+            // no level ever overtakes another. It's before the LUT, where log still has the detail that a LUT turns white.
+            // For each film: where that part starts and ends, and how far it moves down and up.
+            vec3 tones(vec3 code, float highlights, float shadows) {
+                vec4 high = uFilm == 0 ? vec4(0.45, 1.0, 0.105, 0.075) : uFilm == 1 ? vec4(0.52, 1.0, 0.095, 0.07) : vec4(0.46, 1.0, 0.105, 0.08);
+                vec4 low = uFilm == 0 ? vec4(0.10, 0.50, 0.058, 0.07) : uFilm == 1 ? vec4(0.14, 0.57, 0.062, 0.075) : vec4(0.0, 0.52, 0.08, 0.095);
+                float top = max(code.r, max(code.g, code.b));
+                float moved = top + hill(top, high.xy) * highlights * (highlights < 0.0 ? high.z : high.w)
+                    + hill(top, low.xy) * shadows * (shadows < 0.0 ? low.z : low.w);
+                if (abs(moved - top) < 1e-6) return code;
+                // Red, green and blue change by the same amount of light, so the colours stay the same.
+                vec3 light = toLinear(vec3(moved, top, 0.5));
+                return fromLinear(toLinear(code) * light.x / light.y);
             }
 
             // How much of a LUT is on, which is what turns pale Samsung Log into a normal picture.
@@ -373,6 +415,8 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                 vec3 color = frame.rgb;
                 if (vPosition.x >= uSplit) {
                     if (uAdjust.y < 1.0) color = darken(color, uAdjust.y);
+                    if (uTone.x != 0.0) color = warm(color, uTone.x);
+                    if (uTone.y != 0.0 || uTone.z != 0.0) color = tones(color, uTone.y, uTone.z);
                     vec3 graded = look(uLut, uLutSize, uLutMin, uLutMax, color);
                     if (uFade < 1.0) graded = mix(look(uOldLut, uOldLutSize, uOldLutMin, uOldLutMax, color), graded, uFade);
                     color = graded;

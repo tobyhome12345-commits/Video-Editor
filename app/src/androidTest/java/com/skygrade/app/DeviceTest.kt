@@ -1,5 +1,7 @@
 package com.skygrade.app
 
+import com.skygrade.app.grade.Tool
+
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.net.Uri
@@ -60,6 +62,24 @@ abstract class DeviceTest {
         }
         shot("FAILED_${System.nanoTime()}")
         throw AssertionError("Not on screen: $by")
+    }
+
+    /** Taps a slider's name, after scrolling to it if needed. */
+    protected fun pickTool(tool: Tool) {
+        val name = By.text(tool.label)
+        instrumentation.uiAutomation.clearCache()
+        // Everything but trim scrolls, and trim is always there.
+        val row = find(By.text("Trim")).visibleBounds
+        for (direction in listOf(1, 1, -1, -1, -1)) {
+            val seen = device.findObject(name)
+            if (seen != null && seen.visibleBounds.right < row.left - 40 && seen.visibleBounds.left > 40) break
+            val (from, to) = if (direction > 0) 0.65f to 0.25f else 0.25f to 0.65f
+            device.swipe((device.displayWidth * from).toInt(), row.centerY(), (device.displayWidth * to).toInt(), row.centerY(), 20)
+            Thread.sleep(700)
+            instrumentation.uiAutomation.clearCache()
+        }
+        find(name).click()
+        Thread.sleep(700) // the row may move to show all of it
     }
 
     protected fun shot(name: String) {

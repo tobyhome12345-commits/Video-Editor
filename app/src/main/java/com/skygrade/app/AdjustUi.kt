@@ -3,8 +3,11 @@ package com.skygrade.app
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,10 +18,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -45,18 +55,7 @@ fun AdjustBar(
     // The last clip may have had a slider that this one doesn't.
     val tool = if (hdr) null else picked?.let { if (it in shownTools) it else Tool.Exposure }
     val tools = @Composable { modifier: Modifier ->
-        // One highlight that glides to the picked tool.
-        val count = shownTools.size + 1
-        val spot = animateFloatAsState(if (tool == null) count - 1f else shownTools.indexOf(tool).toFloat(), Motion.soft(), label = "tool")
-        Row(modifier.drawBehind {
-            val gap = 4.dp.toPx()
-            val each = (size.width - gap * (count - 1)) / count
-            drawRoundRect(Color.White.copy(alpha = 0.16f), Offset(spot.value * (each + gap), 0f), Size(each, size.height), CornerRadius(14.dp.toPx()))
-        }, Arrangement.spacedBy(4.dp)) {
-            for (t in shownTools)
-                ToolButton(t.label, t.text(adjust[t]), adjust[t] != t.default, t == tool, Modifier.weight(1f)) { picked = t }
-            ToolButton("Trim", formatTimeExact(trim?.length ?: duration), trim != null, tool == null, Modifier.weight(1f)) { picked = null }
-        }
+        ToolRow(shownTools, tool, adjust, formatTimeExact(trim?.length ?: duration), trim != null, modifier) { picked = it }
     }
     val slider = @Composable { modifier: Modifier ->
         AnimatedContent(tool, modifier.height(48.dp), { Motion.swap() }, Alignment.Center, "tool slider") { shown ->
@@ -67,13 +66,66 @@ fun AdjustBar(
         }
     }
     if (landscape) Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-        tools(Modifier.width(if (hdr) 90.dp else 80.dp * (shownTools.size + 1)))
+        tools(Modifier.width(if (hdr) 90.dp else 400.dp))
         Spacer(Modifier.width(16.dp))
         slider(Modifier.weight(1f))
     } else Column {
         tools(Modifier.fillMaxWidth().padding(horizontal = 12.dp))
         slider(Modifier.fillMaxWidth().padding(horizontal = 24.dp))
     }
+}
+
+/** The sliders scroll if they don't fit. Trim stays put at the end, so it's always one tap away. */
+@Composable
+private fun ToolRow(
+    tools: List<Tool>, picked: Tool?, adjust: Adjustments, trimText: String, trimmed: Boolean,
+    modifier: Modifier, onPick: (Tool?) -> Unit,
+) = BoxWithConstraints(modifier) {
+    val gap = 4.dp
+    val trimWidth = if (tools.isEmpty()) maxWidth else 72.dp
+    val room = maxWidth - trimWidth - gap
+    val even = (room - gap * (tools.size - 1)) / tools.size.coerceAtLeast(1)
+    // If they don't all fit, one is cut in half, which shows that there's more.
+    val each = if (even >= 66.dp) even else (room - gap * 4) / 4.5f
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    val index = tools.indexOf(picked)
+    LaunchedEffect(index, each) {
+        if (index < 0) return@LaunchedEffect
+        with(density) {
+            val start = ((each + gap) * index).toPx()
+            val end = start + each.toPx()
+            // In the middle, so its neighbours show too.
+            if (start < scroll.value || end > scroll.value + room.toPx()) scroll.animateScrollTo(((start + end - room.toPx()) / 2).toInt(), Motion.soft())
+        }
+    }
+    // One highlight that glides to the picked slider, and fades out where it is when it's trim's turn.
+    var last by remember { mutableIntStateOf(index.coerceAtLeast(0)) }
+    if (index >= 0) last = index
+    val spot = animateFloatAsState(last.toFloat(), Motion.soft(), label = "tool")
+    val onSlider = animateFloatAsState(if (picked == null) 0f else 1f, Motion.quick(), label = "slider or trim")
+    fun DrawScope.highlight(x: Float, width: Float, alpha: Float) =
+        drawRoundRect(Color.White.copy(alpha = 0.16f * alpha), Offset(x, 0f), Size(width, size.height), CornerRadius(14.dp.toPx()))
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(gap)) {
+        if (tools.isNotEmpty()) Row(
+            Modifier.width(room).fadingEnds(scroll).horizontalScroll(scroll).drawBehind {
+                highlight(spot.value * (each + gap).toPx(), each.toPx(), onSlider.value)
+            },
+            Arrangement.spacedBy(gap),
+        ) { for (t in tools) ToolButton(t.label, t.text(adjust[t]), adjust[t] != t.default, t == picked, Modifier.width(each)) { onPick(t) } }
+        ToolButton("Trim", trimText, trimmed, picked == null, Modifier.width(trimWidth).drawBehind { highlight(0f, size.width, 1f - onSlider.value) }) { onPick(null) }
+    }
+}
+
+/** Fades out the sides where there's more to scroll to. */
+private fun Modifier.fadingEnds(scroll: ScrollState) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+    drawContent()
+    val edge = 24.dp.toPx()
+    fun fade(from: Float, to: Float, more: Int) {
+        if (more > 0) drawRect(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 1f - (more / edge).coerceAtMost(1f)), Color.Black), from, to), blendMode = BlendMode.DstIn)
+    }
+    fade(0f, edge, scroll.value)
+    fade(size.width, size.width - edge, scroll.maxValue - scroll.value)
 }
 
 @Composable

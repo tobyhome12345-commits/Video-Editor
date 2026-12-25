@@ -152,7 +152,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     val split = _split.asStateFlow()
 
     private val _adjust = MutableStateFlow(
-        saved.get<FloatArray>(KEY_ADJUST)?.let { Adjustments(it[0], it[1], it[2], it[3]) } ?: Adjustments())
+        saved.get<FloatArray>(KEY_ADJUST)
+            ?.foldIndexed(Adjustments()) { i, all, value -> all.with(Tool.entries[i], value) } ?: Adjustments())
     val adjust = _adjust.asStateFlow()
 
     /** The part of the clip to keep, or null for all of it. */
@@ -727,7 +728,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     private fun changeAdjust(new: Adjustments) {
         _adjust.value = new
-        saved[KEY_ADJUST] = floatArrayOf(new.strength, new.exposure, new.contrast, new.saturation)
+        saved[KEY_ADJUST] = FloatArray(Tool.entries.size) { new[Tool.entries[it]] }
         grade.adjustments = new
     }
 

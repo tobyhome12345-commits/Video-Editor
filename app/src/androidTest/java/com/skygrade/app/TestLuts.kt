@@ -55,8 +55,31 @@ private fun samsungToLight(code: Double) =
 private fun samsungToCode(light: Double) =
     if (light >= 0.01) 0.258984868 * log10(light + 0.0003645) + 0.720504856 else -0.20942 * log10(0.016904 - light) - 0.24597
 
+/** Warmth, highlights and shadows, which come before the LUT. The numbers are the ones in the shader. */
+private fun tone(color: DoubleArray, a: Adjustments, film: Int): DoubleArray {
+    fun light(c: Double) = when (film) { 1 -> samsungToLight(c) / 12; 2 -> c.pow(2.2); else -> toLight(c) }
+    fun code(l: Double) = when (film) { 1 -> samsungToCode(l * 12); 2 -> l.pow(1 / 2.2); else -> toCode(l) }
+    var c = color
+    if (a.warmth != 0f) {
+        val stops = when (film) { 1 -> doubleArrayOf(0.42, 0.06, -0.58); 2 -> doubleArrayOf(0.46, 0.02, -0.62); else -> doubleArrayOf(0.40, 0.0, -0.52) }
+        val gain = DoubleArray(3) { 2.0.pow(stops[it] * a.warmth * (if (a.warmth < 0) 0.7 else 1.0)) }
+        val grey = gain[0] * 0.2126 + gain[1] * 0.7152 + gain[2] * 0.0722
+        c = DoubleArray(3) { val l = light(c[it]); val g = gain[it] / grey; code(l * g / (1 + maxOf(l, 0.0) * (g - 1))) }
+    }
+    if (a.highlights == 0f && a.shadows == 0f) return c
+    fun hill(x: Double, from: Double, to: Double): Double { val t = ((x - from) / (to - from)).coerceIn(0.0, 1.0); return (4 * t * (1 - t)).pow(2) }
+    fun move(amount: Float, down: Double, up: Double) = amount * (if (amount < 0) down else up)
+    val top = c.max()
+    val moved = top + when (film) {
+        1 -> hill(top, 0.52, 1.0) * move(a.highlights, 0.095, 0.07) + hill(top, 0.14, 0.57) * move(a.shadows, 0.062, 0.075)
+        2 -> hill(top, 0.46, 1.0) * move(a.highlights, 0.105, 0.08) + hill(top, 0.0, 0.52) * move(a.shadows, 0.08, 0.095)
+        else -> hill(top, 0.45, 1.0) * move(a.highlights, 0.105, 0.075) + hill(top, 0.10, 0.50) * move(a.shadows, 0.058, 0.07)
+    }
+    return if (abs(moved - top) < 1e-6) c else DoubleArray(3) { code(light(c[it]) * light(moved) / light(top)) }
+}
+
 /**
- * The whole grade on the CPU: less exposure, LUT, strength, more exposure, contrast, saturation.
+ * The whole grade on the CPU: less exposure, warmth, highlights and shadows, LUT, strength, more exposure, contrast, saturation.
  * [film] is 0 for D-Log M, 1 for Samsung Log and 2 for normal video.
  */
 fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments, film: Int = 0): FloatArray {
@@ -67,7 +90,7 @@ fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments, film: Int = 0): Floa
         else -> toCode(toLight(c) * less)
     }
     val lutOn = if (lut == null) 0.0 else a.strength.toDouble()
-    val exposed = DoubleArray(3) { color[it].toDouble().let { c -> if (a.exposure < 0) darker(c) else c } }
+    val exposed = tone(DoubleArray(3) { color[it].toDouble().let { c -> if (a.exposure < 0) darker(c) else c } }, a, film)
     val looked = lut?.lookUp(exposed[0].toFloat(), exposed[1].toFloat(), exposed[2].toFloat())
     val graded = DoubleArray(3) {
         (if (looked == null) exposed[it] else exposed[it] + (looked[it] - exposed[it]) * a.strength).coerceIn(0.0, 1.0)

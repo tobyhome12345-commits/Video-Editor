@@ -11,12 +11,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
-/** The four sliders, moved with a finger on a paused 4K clip and checked against the maths. */
+/** The sliders, moved with a finger on a paused 4K clip and checked against the maths. */
 @RunWith(AndroidJUnit4::class)
 class AdjustTest : DeviceTest() {
 
     private fun drag(tool: Tool, to: Float) {
-        find(By.text(tool.label)).click()
+        pickTool(tool)
         val bar = find(By.desc("${tool.label} slider")).visibleBounds
         fun x(value: Float) = (bar.left + bar.width() * (0.04f + 0.92f * (value - tool.min) / (tool.max - tool.min))).toInt()
         device.drag(x(vm { it.adjust.value[tool] }), bar.centerY(), x(to), bar.centerY(), 40)
@@ -34,7 +34,7 @@ class AdjustTest : DeviceTest() {
         val half = picture()
         assertTrue("before side stays original", difference(original, half, 0.02f, 0.46f) < 1.5)
         assertTrue("after side is brighter", difference(original, half, 0.54f, 0.98f) > 10)
-        find(By.text("Strength")).click()
+        pickTool(Tool.Strength)
         find(By.textContains("Pick a LUT first"))
 
         val file = instrumentation.context.assets.open("SkyGrade-Starter.cube").readBytes()
@@ -43,6 +43,9 @@ class AdjustTest : DeviceTest() {
         drag(Tool.Strength, 0.8f)
         drag(Tool.Contrast, 0.4f)
         drag(Tool.Saturation, 0.3f)
+        drag(Tool.Warmth, 0.4f)
+        drag(Tool.Highlights, -0.6f)
+        drag(Tool.Shadows, 0.5f)
         shot("21_all_sliders")
 
         setSplit(0f)
@@ -56,7 +59,7 @@ class AdjustTest : DeviceTest() {
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         waitUntil("landscape") { device.displayWidth > device.displayHeight }
         setSplit(0.5f)
-        find(By.desc("Saturation slider"))
+        find(By.desc("Shadows slider"))
         shot("23_landscape_sliders")
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
         waitUntil("portrait") { device.displayWidth < device.displayHeight }
@@ -64,7 +67,7 @@ class AdjustTest : DeviceTest() {
 
         // Undo each one, and the picture is back to the original.
         for (tool in Tool.entries.filter { it != Tool.Strength }) {
-            find(By.text(tool.label)).click()
+            pickTool(tool)
             find(By.desc("Reset ${tool.label.lowercase()}")).click()
             waitUntil("${tool.label} reset") { vm { it.adjust.value[tool] } == tool.default }
         }

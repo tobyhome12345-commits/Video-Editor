@@ -11,7 +11,12 @@ enum class Tool(val label: String, val min: Float, val max: Float, val default: 
     /** In stops, like on a camera: +1 is twice as much light. */
     Exposure("Exposure", -3f, 3f, 0f, 0.1f),
     Contrast("Contrast", -1f, 1f, 0f, 0.01f),
-    Saturation("Saturation", -1f, 1f, 0f, 0.01f);
+    Saturation("Saturation", -1f, 1f, 0f, 0.01f),
+
+    /** Below zero is cooler, so bluer. */
+    Warmth("Warmth", -1f, 1f, 0f, 0.01f),
+    Highlights("Highlights", -1f, 1f, 0f, 0.01f),
+    Shadows("Shadows", -1f, 1f, 0f, 0.01f);
 
     /** Rounds to a tidy number, and makes it easy to land exactly on "no change". */
     fun snap(value: Float): Float {
@@ -36,15 +41,21 @@ data class Adjustments(
     val exposure: Float = Tool.Exposure.default,
     val contrast: Float = Tool.Contrast.default,
     val saturation: Float = Tool.Saturation.default,
+    val warmth: Float = Tool.Warmth.default,
+    val highlights: Float = Tool.Highlights.default,
+    val shadows: Float = Tool.Shadows.default,
 ) {
     /** Whether the sliders change the picture by themselves. Strength only matters with a LUT. */
-    val active get() = exposure != 0f || contrast != 0f || saturation != 0f
+    val active get() = Tool.entries.any { it != Tool.Strength && this[it] != 0f }
 
     operator fun get(tool: Tool) = when (tool) {
         Tool.Strength -> strength
         Tool.Exposure -> exposure
         Tool.Contrast -> contrast
         Tool.Saturation -> saturation
+        Tool.Warmth -> warmth
+        Tool.Highlights -> highlights
+        Tool.Shadows -> shadows
     }
 
     fun with(tool: Tool, value: Float) = when (tool) {
@@ -52,5 +63,8 @@ data class Adjustments(
         Tool.Exposure -> copy(exposure = value)
         Tool.Contrast -> copy(contrast = value)
         Tool.Saturation -> copy(saturation = value)
+        Tool.Warmth -> copy(warmth = value)
+        Tool.Highlights -> copy(highlights = value)
+        Tool.Shadows -> copy(shadows = value)
     }
 }

@@ -37,6 +37,8 @@ class FilmTest : DeviceTest() {
         Thread.sleep(3000)
     }
 
+    private fun warmAndEven() = vm { it.setAdjust(Tool.Warmth, 0.5f); it.setAdjust(Tool.Highlights, -0.6f); it.setAdjust(Tool.Shadows, 0.5f) }
+
     private fun builtIn(name: String) = CubeLut.parse(context.assets.open("luts-s24/$name.cube"))
 
     private fun assertLook(what: String, original: android.graphics.Bitmap, lut: CubeLut?, film: Film) {
@@ -77,6 +79,8 @@ class FilmTest : DeviceTest() {
         assertLook("LUT", original, builtIn("S24 Natural"), Film.SamsungLog)
         vm { it.setAdjust(Tool.Exposure, -0.7f); it.setAdjust(Tool.Contrast, 0.3f); it.setAdjust(Tool.Saturation, 0.4f) }
         assertLook("LUT and sliders", original, builtIn("S24 Natural"), Film.SamsungLog)
+        warmAndEven()
+        assertLook("warmth, highlights and shadows", original, builtIn("S24 Natural"), Film.SamsungLog)
         setSplit(0.5f)
         shot("62_s24")
         find(By.text("LUT library")).click()
@@ -94,11 +98,13 @@ class FilmTest : DeviceTest() {
         choose(clip, Film.Normal)
         for (text in listOf("Stabilise", "No gyro data", "LUT library", "No LUT", "Add my own", "Strength")) gone(text)
         assertFalse(vm { it.adjust.value.active })
-        for (tool in Film.Normal.tools) find(By.text(tool.label))
+        for (tool in Film.Normal.tools) { pickTool(tool); find(By.desc("${tool.label} slider")) }
         find(By.text("Trim"))
         setSplit(0f)
         vm { it.setAdjust(Tool.Exposure, 0.6f); it.setAdjust(Tool.Contrast, 0.3f); it.setAdjust(Tool.Saturation, 0.5f) }
         assertLook("sliders", original, null, Film.Normal)
+        warmAndEven()
+        assertLook("warmth, highlights and shadows", original, null, Film.Normal)
         setSplit(0.5f)
         shot("64_normal")
         find(By.desc("Close clip")).click()

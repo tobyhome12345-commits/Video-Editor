@@ -94,6 +94,9 @@ class GradeEffectTest {
             Adjustments(exposure = 1f), Adjustments(exposure = -2f), Adjustments(strength = 0.4f), Adjustments(contrast = 0.7f),
             Adjustments(contrast = -0.6f), Adjustments(saturation = 0.8f), Adjustments(saturation = -1f),
             Adjustments(strength = 0.75f, exposure = 0.5f, contrast = 0.3f, saturation = 0.2f),
+            Adjustments(warmth = 1f), Adjustments(warmth = -1f), Adjustments(highlights = -1f), Adjustments(highlights = 0.8f),
+            Adjustments(shadows = 1f), Adjustments(shadows = -0.9f), Adjustments(highlights = -1f, shadows = 1f),
+            Adjustments(0.8f, -0.6f, 0.2f, 0.3f, 0.4f, -0.5f, 0.6f),
         )
         for (film in Film.entries) for (lut in listOf(null, testLut(33))) for (look in looks) {
             settings.film = film
@@ -107,6 +110,17 @@ class GradeEffectTest {
                 for (c in 0..2) worst = maxOf(worst, abs(out[i][c] - expected[c] * 1023))
             }
             assertTrue("$film: $look with LUT ${lut != null} is off by $worst of 1023", worst < 4f)
+        }
+    }
+
+    /** Highlights and shadows never swap two levels or cut one off, and greys stay grey unless you warm them up. */
+    @Test fun tonesKeepTheOrderOfEveryLevel() {
+        for (film in Film.entries) for (high in listOf(-1f, 1f)) for (low in listOf(-1f, 1f)) {
+            val levels = (0..1000).map { step -> FloatArray(3) { step / 1000f }.let { grade(it, null, Adjustments(highlights = high, shadows = low), film.ordinal) } }
+            for (i in 1..1000) assertTrue("$film, highlights $high, shadows $low, level $i", levels[i][0] > levels[i - 1][0])
+            for (c in levels) assertEquals(c[0], c[2], 1e-4f)
+            assertEquals(0f, levels.first()[1], 1e-3f)
+            assertEquals(1f, levels.last()[1], 1e-3f)
         }
     }
 
