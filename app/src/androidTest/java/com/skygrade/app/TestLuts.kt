@@ -4,6 +4,7 @@ import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.CubeLut
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.log10
 import kotlin.math.log2
 import kotlin.math.pow
 
@@ -49,9 +50,24 @@ fun CubeLut.lookUp(r: Float, g: Float, b: Float): FloatArray {
 private fun toLight(code: Double) = (2.0.pow(code * 8.43446) - 1) / 345
 private fun toCode(light: Double) = log2(light * 345 + 1) / 8.43446
 
-/** The whole grade on the CPU: less exposure, LUT, strength, more exposure, contrast, saturation. */
-fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments): FloatArray {
-    val exposed = DoubleArray(3) { color[it].toDouble().let { c -> if (a.exposure < 0) toCode(toLight(c) * 2.0.pow(a.exposure.toDouble())) else c } }
+private fun samsungToLight(code: Double) =
+    if (code >= 0.206561909) 10.0.pow((code - 0.720504856) / 0.258984868) - 0.0003645 else 0.016904 - 10.0.pow((code + 0.24597) / -0.20942)
+private fun samsungToCode(light: Double) =
+    if (light >= 0.01) 0.258984868 * log10(light + 0.0003645) + 0.720504856 else -0.20942 * log10(0.016904 - light) - 0.24597
+
+/**
+ * The whole grade on the CPU: less exposure, LUT, strength, more exposure, contrast, saturation.
+ * [film] is 0 for D-Log M, 1 for Samsung Log and 2 for normal video.
+ */
+fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments, film: Int = 0): FloatArray {
+    val less = 2.0.pow(a.exposure.toDouble())
+    fun darker(c: Double) = when (film) {
+        1 -> samsungToCode(samsungToLight(c) * less)
+        2 -> c * less.pow(1 / 2.2)
+        else -> toCode(toLight(c) * less)
+    }
+    val lutOn = if (lut == null) 0.0 else a.strength.toDouble()
+    val exposed = DoubleArray(3) { color[it].toDouble().let { c -> if (a.exposure < 0) darker(c) else c } }
     val looked = lut?.lookUp(exposed[0].toFloat(), exposed[1].toFloat(), exposed[2].toFloat())
     val graded = DoubleArray(3) {
         (if (looked == null) exposed[it] else exposed[it] + (looked[it] - exposed[it]) * a.strength).coerceIn(0.0, 1.0)
@@ -60,7 +76,7 @@ fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments): FloatArray {
     val brighter = if (a.exposure > 0) (1 - (1 - top).pow(2.0.pow(a.exposure / 2.2))) / top else 1.0
     val c = DoubleArray(3) {
         val x = graded[it] * brighter
-        val mid = 0.41
+        val mid = when (film) { 1 -> 0.528 + (0.455 - 0.528) * lutOn; 2 -> 0.46; else -> 0.41 }
         val power = 2.0.pow(a.contrast.toDouble())
         when {
             a.contrast < 0 -> mid + (x - mid) * (1 + 0.7 * a.contrast)
@@ -72,7 +88,9 @@ fun grade(color: FloatArray, lut: CubeLut?, a: Adjustments): FloatArray {
     var times = 1.0 + a.saturation
     if (a.saturation > 0) {
         val t = ((c.max() - c.min() - 0.1) / 0.6).coerceIn(0.0, 1.0).let { it * it * (3 - 2 * it) }
-        val more = a.saturation * (1.5 + (0.35 - 1.5) * t)
+        val pale = when (film) { 1 -> 2.2 + (1.1 - 2.2) * lutOn; 2 -> 0.9; else -> 1.5 }
+        val rich = when (film) { 1 -> 0.5 + (0.35 - 0.5) * lutOn; 2 -> 0.3; else -> 0.35 }
+        val more = a.saturation * (pale + (rich - pale) * t)
         val most = c.minOf { (if (it >= grey) 1 - grey else grey) / maxOf(abs(it - grey), 1e-4) - 1 }.coerceAtLeast(1e-4)
         times = 1 + most * (1 - exp(-more / most))
     }

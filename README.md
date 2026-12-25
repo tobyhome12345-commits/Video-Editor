@@ -1,6 +1,6 @@
 # SkyGrade
 
-Colour grading for D-Log drone footage, right on the phone and fully offline. Kotlin, Jetpack Compose and AndroidX Media3.
+Colour grading for drone footage and phone videos, right on the phone and fully offline. Kotlin, Jetpack Compose and AndroidX Media3.
 
 **[Download the latest APK](https://github.com/tobyhome12345-commits/Video-Editor/releases/latest/download/SkyGrade.apk)**
 
@@ -12,10 +12,19 @@ Colour grading for D-Log drone footage, right on the phone and fully offline. Ko
 - [x] Step 4: trim and export
 - [x] Step 5: built-in stabilisation with Gyroflow
 - [x] Animations
+- [x] D-Log drone footage, S24 Ultra Log or normal video, each with its own tools
 
 ## Starter LUT
 
 `luts/SkyGrade-Starter.cube` turns D-Log into normal colour, for trying the app out. It comes with every release, and `tools/make_starter_lut.py` makes it.
+
+## What did you film this with?
+
+The app asks this after you pick a clip (`grade/Film.kt`). The sliders work differently for each answer, and that's all in the shader in `grade/GradeEffect.kt`, where 0 is D-Log M. The Windows app uses the same shader and always leaves it at 0.
+
+- **D-Log drone footage** has everything: your own LUTs, the sliders and stabilising.
+- **S24 Ultra Log** comes with four LUTs, made by `tools/make_s24_luts.py` from the curve and colours in [Samsung's white paper](https://developer.samsung.com/mobile/samsung-log-video.html). No stabilising. LUTs you add here are kept apart from the drone ones.
+- **Normal video** only has exposure, contrast, saturation and trim.
 
 ## How it's built
 
@@ -29,9 +38,9 @@ Steadying happens in the same shader as the grading (`grade/StabShader.kt` and `
 
 All animations take their timing from `Motion.kt` and follow Android's "Remove animations" setting. Those on the video itself (a LUT fading in, the first before/after sweep) are part of the preview's `GradeSettings`. Exports get settings of their own, so animations can't end up in a saved video.
 
-Each LUT shows what it does to three example log photos before you pick it. They sit side by side in `res/drawable-nodpi/lut_scenes.webp`, at 360×270 each.
+Each LUT shows what it does to three example log photos before you pick it. They sit side by side in `res/drawable-nodpi/lut_scenes.webp`, at 360×270 each. `lut_scenes_s24.webp` has the same three as Samsung Log.
 
-The sliders are made for D-Log M from a DJI Avata 2. DJI doesn't publish that curve, so `tools/fit_dlog_m.py` measures it from DJI's own LUT.
+The D-Log sliders are made for D-Log M from a DJI Avata 2. DJI doesn't publish that curve, so `tools/fit_dlog_m.py` measures it from DJI's own LUT.
 
 The release build leaves out unused library code (R8, and link-time optimisation for the stabiliser), and the published APK only has the phone's version of the stabiliser. `native/examples/frames.rs` checks that two builds of the stabiliser give exactly the same results.
 

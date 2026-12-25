@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.opengl.GLES30
 import android.util.Half
+import androidx.media3.common.ColorInfo
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.Size
 import androidx.media3.effect.BaseGlShaderProgram
@@ -29,6 +30,15 @@ class GradeSettings {
         set(value) { fade = LutFade(value) }
 
     @Volatile var adjustments: Adjustments = Adjustments()
+
+    /** What the sliders are tuned for. */
+    @Volatile var film: Film = Film.DLog
+
+    /**
+     * Whether to treat a clip as HDR. Not Samsung Log, whatever its label says: phones may label it like the HDR
+     * videos they make, but its LUTs need the camera's own code values.
+     */
+    fun isHdr(clip: ColorInfo?) = ColorInfo.isTransferHdr(clip) && film != Film.SamsungLog
 
     /** True for HDR clips. LUTs and sliders aren't made for them, even when the phone has to convert them to SDR to show them. */
     @Volatile var bypass: Boolean = false
@@ -113,6 +123,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, inputTexId)
         GLES30.glUniform1i(program.at("uFrame"), 0)
         GLES30.glUniform1f(program.at("uSplit"), settings.split)
+        GLES30.glUniform1i(program.at("uFilm"), settings.film.ordinal)
         GLES30.glUniform4f(program.at("uAdjust"), adjust.strength, 2f.pow(adjust.exposure), adjust.contrast, adjust.saturation)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         check("draw")
@@ -274,6 +285,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             uniform vec3 uOldLutMax;
             uniform float uFade; // 1 when only the new look shows
             uniform float uSplit;
+            uniform int uFilm; // 0 D-Log M, 1 Samsung Log, 2 normal video
             uniform vec4 uAdjust; // LUT strength, exposure gain, contrast, saturation
             in vec2 vPosition;
             out vec4 outColor;
@@ -281,13 +293,42 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
 
         // Comes after a function that finds the colour of the frame at a place: vec4 frameAt(vec2).
         const val MAIN = """
-            // The sliders are made for D-Log M, as filmed by the DJI Avata 2. DJI keeps that curve to itself, so this one
-            // is measured from DJI's own Avata 2 "D-Log M to Rec.709" LUT, by tools/fit_dlog_m.py. 1 is the brightest light.
+            // D-Log M, as filmed by the DJI Avata 2. DJI keeps that curve to itself, so this one is measured from
+            // DJI's own Avata 2 "D-Log M to Rec.709" LUT, by tools/fit_dlog_m.py. 1 is the brightest light.
             vec3 toLight(vec3 code) { return (exp2(code * 8.43446) - 1.0) / 345.0; }
             vec3 toCode(vec3 light) { return log2(light * 345.0 + 1.0) / 8.43446; }
 
+            // Samsung Log, with the numbers from Samsung's white paper. The dark end has a curve of its own.
+            // 3.321928 turns log2 into log10.
+            vec3 samsungToLight(vec3 code) {
+                return mix(0.016904 - exp2((code + 0.24597) / -0.20942 * 3.321928),
+                    exp2((code - 0.720504856) / 0.258984868 * 3.321928) - 0.0003645, step(0.206561909, code));
+            }
+            vec3 samsungToCode(vec3 light) {
+                return mix(-0.20942 * log2(0.016904 - min(light, 0.01)) / 3.321928 - 0.24597,
+                    0.258984868 * log2(max(light, 0.01) + 0.0003645) / 3.321928 + 0.720504856, step(0.01, light));
+            }
+
             // Less exposure takes light away before the LUT, like the camera would. Black stays black.
-            vec3 darken(vec3 code, float gain) { return toCode(toLight(code) * gain); }
+            vec3 darken(vec3 code, float gain) {
+                if (uFilm == 1) return samsungToCode(samsungToLight(code) * gain);
+                if (uFilm == 2) return code * pow(gain, 1.0 / 2.2);
+                return toCode(toLight(code) * gain);
+            }
+
+            // How much of a LUT is on, which is what turns pale Samsung Log into a normal picture.
+            float lutOn() {
+                return uAdjust.x * mix(uOldLutSize == 0.0 ? 0.0 : 1.0, uLutSize == 0.0 ? 0.0 : 1.0, uFade);
+            }
+
+            // Middle grey, where contrast pivots. It's the same in D-Log M and in DJI's normal picture.
+            float middle() { return uFilm == 0 ? 0.41 : uFilm == 1 ? mix(0.528, 0.455, lutOn()) : 0.46; }
+
+            // How much more colour pale things (x) and strong things (y) get. D-Log M is pale, and so is Samsung Log
+            // before its LUT. A normal video already has its colours, and too much would make skin look sunburnt.
+            vec2 richer() {
+                return uFilm == 0 ? vec2(1.5, 0.35) : uFilm == 1 ? mix(vec2(2.2, 0.5), vec2(1.1, 0.35), lutOn()) : vec2(0.9, 0.3);
+            }
 
             // More exposure comes after the LUT. Before it, shadows turn milky and LUTs fade the colours towards white.
             // Red, green and blue grow by the same amount, so colours stay as rich, and white eases in without cutting off.
@@ -297,23 +338,24 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             }
 
             // More contrast is an S-curve that keeps black and white in place, so nothing gets cut off.
-            // Less contrast pulls everything towards the middle, which is middle grey in D-Log M and in DJI's normal picture.
+            // Less contrast pulls everything towards the middle.
             vec3 contrast(vec3 c, float amount) {
-                const float mid = 0.41;
+                float mid = middle();
                 if (amount < 0.0) return mid + (c - mid) * (1.0 + 0.7 * amount);
                 float power = exp2(amount);
                 return mix(mid * pow(c / mid, vec3(power)),
                     1.0 - (1.0 - mid) * pow((1.0 - c) / (1.0 - mid), vec3(power)), step(mid, c));
             }
 
-            // D-Log M is pale, so pale colours like grass and hazy sky gain the most. Strong ones gain little, and each
+            // Pale colours like grass and hazy sky gain the most. Strong ones gain little, and each
             // eases off before it hits the edge of what a screen can show, which would turn a blue sky flat cyan.
             vec3 saturate(vec3 c, float amount) {
                 float grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
                 vec3 away = c - grey;
                 if (amount < 0.0) return grey + away * (1.0 + amount);
                 float strong = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-                float more = amount * mix(1.5, 0.35, smoothstep(0.1, 0.7, strong));
+                vec2 gain = richer();
+                float more = amount * mix(gain.x, gain.y, smoothstep(0.1, 0.7, strong));
                 vec3 room = mix(vec3(grey), vec3(1.0 - grey), step(0.0, away)) / max(abs(away), 1e-4) - 1.0;
                 float most = max(min(room.r, min(room.g, room.b)), 1e-4);
                 return grey + away * (1.0 + most * (1.0 - exp(-more / most)));

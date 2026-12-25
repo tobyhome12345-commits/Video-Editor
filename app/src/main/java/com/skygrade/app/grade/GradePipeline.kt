@@ -11,6 +11,8 @@ import android.opengl.GLES30
 import android.os.Handler
 import androidx.media3.common.ColorInfo
 import androidx.media3.common.DebugViewProvider
+import androidx.media3.common.Effect
+import androidx.media3.common.Format
 import androidx.media3.common.GlObjectsProvider
 import androidx.media3.common.GlTextureInfo
 import androidx.media3.common.VideoFrameProcessor
@@ -79,19 +81,33 @@ private fun tenBitConfig(display: EGLDisplay): EGLConfig? {
 fun gpuGivesTenBit(): Boolean = runCatching { tenBitConfig(GlUtil.getDefaultEglDisplay()) != null }.getOrDefault(false)
 
 /** Builds Media3's frame processor with 10-bit textures, for preview and export. */
-class GradeFrameProcessorFactory(private val canRedraw: Boolean, private val tenBitOutput: Boolean = false) : VideoFrameProcessor.Factory {
+class GradeFrameProcessorFactory(
+    private val settings: GradeSettings, private val canRedraw: Boolean, private val tenBitOutput: Boolean = false,
+) : VideoFrameProcessor.Factory {
     override fun create(
         context: Context, debugViewProvider: DebugViewProvider, outputColorInfo: ColorInfo,
         renderFramesAutomatically: Boolean, listenerExecutor: Executor, listener: VideoFrameProcessor.Listener,
-    ): VideoFrameProcessor = DefaultVideoFrameProcessor.Factory.Builder()
-        .setGlObjectsProvider(TenBitGlObjectsProvider(tenBitOutput))
-        .setEnableReplayableCache(canRedraw)
-        .build()
-        .create(context, debugViewProvider, outputColorInfo, renderFramesAutomatically, listenerExecutor, listener)
+    ): VideoFrameProcessor {
+        val processor = DefaultVideoFrameProcessor.Factory.Builder()
+            .setGlObjectsProvider(TenBitGlObjectsProvider(tenBitOutput))
+            .setEnableReplayableCache(canRedraw)
+            .build()
+            .create(context, debugViewProvider, withoutHdr(outputColorInfo) ?: outputColorInfo, renderFramesAutomatically, listenerExecutor, listener)
+        // Media3 would turn a clip that's labelled HDR into light first. Samsung Log has to come through as it was filmed.
+        return object : VideoFrameProcessor by processor {
+            override fun registerInputStream(inputType: Int, format: Format, effects: List<Effect>, offsetToAddUs: Long) =
+                processor.registerInputStream(inputType, withoutHdr(format.colorInfo)?.let { format.buildUpon().setColorInfo(it).build() } ?: format,
+                    effects, offsetToAddUs)
+        }
+    }
+
+    /** The label to use instead, or null if the clip's own is fine. */
+    private fun withoutHdr(label: ColorInfo?) =
+        if (ColorInfo.isTransferHdr(label) && !settings.isHdr(label)) ColorInfo.SDR_BT709_LIMITED else null
 }
 
 /** Plays video through [GradeFrameProcessorFactory], and lets a paused frame be redrawn when the look changes. */
-class GradeRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+class GradeRenderersFactory(context: Context, private val settings: GradeSettings) : DefaultRenderersFactory(context) {
     override fun buildVideoRenderers(
         context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector, enableDecoderFallback: Boolean,
         eventHandler: Handler, eventListener: VideoRendererEventListener, allowedVideoJoiningTimeMs: Long, out: ArrayList<Renderer>,
@@ -110,7 +126,7 @@ class GradeRenderersFactory(context: Context) : DefaultRenderersFactory(context)
             @SuppressLint("RestrictedApi")
             override fun createPlaybackVideoGraphWrapper(context: Context, control: VideoFrameReleaseControl) =
                 PlaybackVideoGraphWrapper.Builder(context, control)
-                    .setVideoGraphFactory(SingleInputVideoGraph.Factory(GradeFrameProcessorFactory(canRedraw = true)))
+                    .setVideoGraphFactory(SingleInputVideoGraph.Factory(GradeFrameProcessorFactory(settings, canRedraw = true)))
                     .setEnablePlaylistMode(true)
                     .setClock(clock)
                     .build()

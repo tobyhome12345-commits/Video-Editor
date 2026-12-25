@@ -18,7 +18,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.ColorInfo
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -31,6 +30,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.ClipExporter
 import com.skygrade.app.grade.CubeLut
+import com.skygrade.app.grade.Film
 import com.skygrade.app.grade.GradeEffect
 import com.skygrade.app.grade.GradeRenderersFactory
 import com.skygrade.app.grade.GradeSettings
@@ -80,9 +80,13 @@ data class PlayerState(
     val error: ClipError? = null,
     /** HDR clips play normally, but LUTs and sliders aren't made for them. */
     val hdr: Boolean = false,
+    val film: Film = Film.DLog,
     /** Null while the clip is still being checked. */
     val gyro: GyroInfo? = null,
 )
+
+/** A clip that was just picked, waiting for the user to say what it was filmed with. */
+data class PickedClip(val uri: Uri, val name: String = "", val still: Bitmap? = null)
 
 data class LutState(
     val library: List<LutEntry> = emptyList(),
@@ -118,9 +122,27 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private val _position = MutableStateFlow(0L)
     val position = _position.asStateFlow()
 
-    private val library = LutLibrary(File(app.filesDir, "luts"))
-    val previews = LutPreviews(app, library)
+    /** The LUTs for one kind of log, and what they look like. */
+    private class Looks(app: Application, film: Film) {
+        val library = LutLibrary(File(app.filesDir, checkNotNull(film.luts)), app.assets, film.builtIn)
+        val previews = LutPreviews(app, library, film)
+    }
+    private val looks = Film.entries.filter { it.luts != null }.associateWith { Looks(app, it) }
+
+    /** What the clip was filmed with. It has a LUT library and slider positions of its own. */
+    private var film = Film.entries.find { it.name == saved.get<String>(KEY_FILM) } ?: Film.DLog
+
+    /** A film without LUTs never shows these, so it doesn't matter which it gets. */
+    private val library get() = (looks[film] ?: looks.getValue(Film.DLog)).library
+    val previews get() = (looks[film] ?: looks.getValue(Film.DLog)).previews
     private val grade = GradeSettings()
+
+    /** How the user left the other films: the LUT, and the sliders. */
+    private val left = HashMap<Film, Pair<String?, Adjustments>>()
+
+    private val _picked = MutableStateFlow(saved.get<Uri>(KEY_PICKED)?.let { PickedClip(it) })
+    val picked = _picked.asStateFlow()
+    private var pickedJob: Job? = null
     private val gyroReader = GyroReader(app)
     private val _luts = MutableStateFlow(LutState())
     val luts = _luts.asStateFlow()
@@ -189,7 +211,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         private set
 
     private fun newPlayer(): ExoPlayer = ExoPlayer.Builder(getApplication<Application>())
-        .setRenderersFactory(GradeRenderersFactory(getApplication()).setEnableDecoderFallback(true).setMediaCodecSelector(decoders))
+        .setRenderersFactory(GradeRenderersFactory(getApplication(), grade).setEnableDecoderFallback(true).setMediaCodecSelector(decoders))
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true,
@@ -204,27 +226,75 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     init {
         grade.split = _split.value
         grade.adjustments = _adjust.value
-        viewModelScope.launch {
-            val entries = withContext(Dispatchers.IO) { library.list() }
-            _luts.update { it.copy(library = entries) }
-            entries.find { it.id == saved.get<String>(KEY_LUT) }?.let(::selectLut)
-        }
+        grade.film = film
+        loadLuts(saved[KEY_LUT])
         saved.get<Uri>(KEY_URI)?.let { open(it, saved[KEY_POSITION] ?: 0L, play = false) }
+        _picked.value?.let { pick(it.uri) }
     }
 
-    fun open(uri: Uri) {
-        // Remember access, so the clip can be restored if Android closes the app in the background.
-        runCatching {
-            getApplication<Application>().contentResolver
-                .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    /** Fills the library for the current film, and picks the LUT that was on. */
+    private fun loadLuts(active: String?) {
+        val of = film
+        if (of.luts == null) return
+        viewModelScope.launch {
+            val entries = withContext(Dispatchers.IO) { library.list() }
+            if (film != of) return@launch
+            _luts.update { it.copy(library = entries) }
+            entries.find { it.id == active }?.let(::selectLut)
         }
+    }
+
+    /** The user chose this clip. Next is saying what it was filmed with. */
+    fun pick(uri: Uri) {
+        val app = getApplication<Application>()
+        // Remember access, so the clip can be restored if Android closes the app in the background.
+        runCatching { app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        saved[KEY_PICKED] = uri
+        _picked.value = PickedClip(uri)
+        pickedJob?.cancel()
+        pickedJob = viewModelScope.launch {
+            val name = withContext(Dispatchers.IO) { displayName(uri) }
+            _picked.update { it?.copy(name = name) }
+            val still = withContext(Dispatchers.IO) { thumbnail(uri) }
+            _picked.update { it?.copy(still = still) }
+        }
+    }
+
+    fun forgetPicked() {
+        pickedJob?.cancel()
+        saved.remove<Uri>(KEY_PICKED)
+        _picked.value = null
+    }
+
+    private fun thumbnail(uri: Uri): Bitmap? =
+        runCatching { getApplication<Application>().contentResolver.loadThumbnail(uri, Size(512, 512), null) }.getOrNull()
+
+    /** Swaps the LUTs and the sliders for the ones that go with [new], the way the user left them. */
+    private fun switchTo(new: Film) {
+        if (new == film) return
+        left[film] = _luts.value.active?.id to _adjust.value
+        lutJob?.cancel()
+        film = new
+        saved[KEY_FILM] = new.name
+        grade.film = new
+        grade.lut = null
+        val (lut, sliders) = left[new] ?: (null to Adjustments())
+        saved[KEY_LUT] = lut
+        _luts.value = LutState()
+        changeAdjust(sliders)
+        loadLuts(lut)
+    }
+
+    fun open(uri: Uri, film: Film = Film.DLog) {
+        val picked = _picked.value
+        forgetPicked()
+        settle()
+        switchTo(film)
         changeTrim(null)
         open(uri, 0L, play = true)
         if (Motion.scale(getApplication()) > 0) posterJob = viewModelScope.launch {
             // The gallery already made this one, so the player never has to wait for it.
-            val still = withContext(Dispatchers.IO) {
-                runCatching { getApplication<Application>().contentResolver.loadThumbnail(uri, Size(512, 512), null) }.getOrNull()
-            } ?: return@launch
+            val still = picked?.takeIf { it.uri == uri }?.still ?: withContext(Dispatchers.IO) { thumbnail(uri) } ?: return@launch
             if (!_state.value.loading || _state.value.error != null) return@launch
             // The real shape comes with the video track.
             if (videoFormat == null) _state.update { it.copy(aspect = still.width.toFloat() / still.height) }
@@ -235,6 +305,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     fun clearPoster() { _poster.value = null }
 
     private fun open(uri: Uri, startMs: Long, play: Boolean) {
+        val film = film
         forgetGyro()
         settle()
         saved[KEY_URI] = uri
@@ -244,10 +315,11 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         stoppedAtEnd = false
         failedDecoders.clear()
         _position.value = startMs
-        _state.value = PlayerState(uri = uri, loading = true)
+        _state.value = PlayerState(uri = uri, loading = true, film = film)
         viewModelScope.launch {
             val name = withContext(Dispatchers.IO) { displayName(uri) }
             _state.update { if (it.uri == uri) it.copy(name = name) else it }
+            if (!film.gyro) return@launch
             val gyro = withContext(Dispatchers.IO) { gyroReader.read(uri, fileName(uri) ?: "clip.mp4") }
             if (released || _state.value.uri != uri || _state.value.gyro != null) {
                 gyro.stabiliser?.close()
@@ -460,6 +532,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                     it.lut = grade.lut // without any fade
                     it.adjustments = grade.adjustments
                     it.bypass = grade.bypass
+                    it.film = grade.film
                     it.steady = grade.steady
                     it.turn = grade.turn
                 }
@@ -507,6 +580,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             fadeTo(null)
             return
         }
+        val library = library
         lutJob = viewModelScope.launch {
             val lut = withContext(Dispatchers.IO) { runCatching { library.load(entry.id) } }
             lut.onSuccess {
@@ -522,6 +596,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     fun importLuts(uris: List<Uri>) {
         if (uris.isEmpty()) return
         _luts.update { it.copy(busy = true) }
+        val library = library
+        val of = film
         viewModelScope.launch {
             var added: LutEntry? = null
             val problems = mutableListOf<String>()
@@ -537,6 +613,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 }
             }
             val entries = withContext(Dispatchers.IO) { library.list() }
+            // Another kind of clip was opened in the meantime. These will be there next time.
+            if (film != of) return@launch
             _luts.update { it.copy(library = entries, busy = false, problem = problems.joinToString("\n\n").ifEmpty { null }) }
             added?.let(::selectLut)
         }
@@ -544,9 +622,12 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     fun deleteLut(entry: LutEntry) {
         if (_luts.value.active?.id == entry.id) selectLut(null)
+        val library = library
+        val previews = previews
+        val of = film
         viewModelScope.launch {
             val entries = withContext(Dispatchers.IO) { library.delete(entry.id); previews.delete(entry); library.list() }
-            _luts.update { it.copy(library = entries) }
+            if (film == of) _luts.update { it.copy(library = entries) }
         }
     }
 
@@ -630,11 +711,14 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     }
 
     fun setAdjust(tool: Tool, value: Float) {
-        val new = _adjust.value.with(tool, value.coerceIn(tool.min, tool.max))
+        changeAdjust(_adjust.value.with(tool, value.coerceIn(tool.min, tool.max)))
+        redraw()
+    }
+
+    private fun changeAdjust(new: Adjustments) {
         _adjust.value = new
         saved[KEY_ADJUST] = floatArrayOf(new.strength, new.exposure, new.contrast, new.saturation)
         grade.adjustments = new
-        redraw()
     }
 
     /** While playing, the next frame picks up changes by itself. A paused frame needs a nudge. */
@@ -769,7 +853,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 val format = chosen.getTrackFormat(i)
                 videoFormat = format
                 formatSupported = chosen.isTrackSupported(i)
-                grade.bypass = ColorInfo.isTransferHdr(format.colorInfo)
+                grade.bypass = grade.isHdr(format.colorInfo)
                 grade.turn = format.rotationDegrees
                 // With GPU effects on, Media3 doesn't report the video size, so take the shape from the track.
                 _state.update { it.copy(details = format.summary(), aspect = format.displayAspect() ?: it.aspect,
@@ -801,12 +885,14 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     override fun onCleared() {
         released = true
         forgetGyro()
-        previews.close()
+        looks.values.forEach { it.previews.close() }
         player.release()
     }
 
     private companion object {
         const val KEY_URI = "uri"
+        const val KEY_PICKED = "picked"
+        const val KEY_FILM = "film"
         const val KEY_POSITION = "position"
         const val KEY_LUT = "lut"
         const val KEY_SPLIT = "split"

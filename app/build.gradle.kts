@@ -33,6 +33,9 @@ android {
         }
     }
 
+    // The LUTs that come with the app. Not in the normal assets folder, because the Windows app copies that one.
+    sourceSets["main"].assets.srcDir("src/main/looks")
+
     // The device tests import the starter LUT that people download.
     sourceSets["androidTest"].assets.srcDir("../luts")
 

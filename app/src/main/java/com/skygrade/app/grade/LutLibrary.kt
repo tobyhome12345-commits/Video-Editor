@@ -1,21 +1,29 @@
 package com.skygrade.app.grade
 
+import android.content.res.AssetManager
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
 
-data class LutEntry(val id: String, val name: String, val size: Int)
+/** [builtIn] ones come with the app, so they can't be deleted. */
+data class LutEntry(val id: String, val name: String, val size: Int, val builtIn: Boolean = false)
 
 /**
  * The saved LUTs, one file each in the app's private storage. Each file is the imported .cube with
  * two comment lines on top for its name and size, so there's no separate index to get out of step.
+ *
+ * Those in the assets folder [builtIn] are always there, and come first.
  */
-class LutLibrary(private val dir: File) {
+class LutLibrary(private val dir: File, private val assets: AssetManager? = null, private val builtIn: String? = null) {
 
-    fun list(): List<LutEntry> = dir.listFiles { f -> f.extension == "cube" }.orEmpty()
+    fun list(): List<LutEntry> = supplied() + dir.listFiles { f -> f.extension == "cube" }.orEmpty()
         .mapNotNull(::readEntry)
         .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+
+    private fun supplied() = builtIn?.let { folder ->
+        assets?.list(folder).orEmpty().map { it.removeSuffix(".cube") }.sorted().map { LutEntry("$BUILT_IN$it", it, BUILT_IN_SIZE, builtIn = true) }
+    }.orEmpty()
 
     /** Checks the whole file before saving, so everything in the library is known to work. */
     fun import(fileName: String, input: InputStream): LutEntry {
@@ -38,7 +46,8 @@ class LutLibrary(private val dir: File) {
         return LutEntry(id, name, lut.size)
     }
 
-    fun load(id: String): CubeLut = CubeLut.parse(file(id).inputStream())
+    fun load(id: String): CubeLut = CubeLut.parse(
+        if (id.startsWith(BUILT_IN)) checkNotNull(assets).open("$builtIn/${id.removePrefix(BUILT_IN)}.cube") else file(id).inputStream())
 
     fun delete(id: String) {
         file(id).delete()
@@ -66,6 +75,9 @@ class LutLibrary(private val dir: File) {
     }.getOrNull()
 
     private companion object {
+        const val BUILT_IN = "built in: "
+        /** What tools/make_s24_luts.py makes. */
+        const val BUILT_IN_SIZE = 33
         const val NAME = "# SkyGrade name: "
         const val SIZE = "# SkyGrade size: "
         const val MAX_BYTES = 32 * 1024 * 1024

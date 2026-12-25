@@ -65,6 +65,7 @@ jobs:
         include:
           - { suite: colour, gpu: swangle_indirect }
           - { suite: look, gpu: swiftshader_indirect }
+          - { suite: film, gpu: swiftshader_indirect }
           - { suite: play, gpu: swiftshader_indirect }
           - { suite: export, gpu: swiftshader_indirect }
           - { suite: gyro, gpu: swiftshader_indirect }

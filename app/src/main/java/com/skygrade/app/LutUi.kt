@@ -146,19 +146,19 @@ private fun SideLabel(text: String) = Text(
     color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium,
 )
 
+/** Takes the place of the LUTs. */
+@Composable
+fun HdrNote(luts: Boolean) = Text(
+    "This is an HDR clip, so ${if (luts) "LUTs and colour sliders" else "the colour sliders"} are off. You can still trim and export it.",
+    Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Mist, fontSize = 14.sp,
+)
+
 /** One tap to try each look. */
 @Composable
 fun LutBar(
-    luts: LutState, previews: LutPreviews, hdr: Boolean, landscape: Boolean,
+    luts: LutState, previews: LutPreviews, landscape: Boolean,
     onSelect: (LutEntry?) -> Unit, onImport: () -> Unit, onLibrary: () -> Unit,
 ) {
-    if (hdr) {
-        Text(
-            "This is an HDR clip, so LUTs and colour sliders are off. You can still trim and export it.",
-            Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Mist, fontSize = 14.sp,
-        )
-        return
-    }
     val list = rememberLazyListState()
     LaunchedEffect(luts.active?.id, luts.library) {
         // "No LUT" comes before the first LUT.
@@ -335,10 +335,10 @@ fun LutLibrarySheet(
             }
             items(luts.library, { it.id }) { lut ->
                 LibraryRow(
-                    lut.name, "${lut.size} point", lut, previews, lut.id == luts.active?.id,
+                    lut.name, if (lut.builtIn) "Made for S24 Ultra Log" else "${lut.size} point", lut, previews, lut.id == luts.active?.id,
                     Modifier.animateItem(Motion.quick(), Motion.soft(), Motion.quick()), { onSelect(lut) },
                 ) {
-                    IconButton({ deleting = lut }) {
+                    if (!lut.builtIn) IconButton({ deleting = lut }) {
                         Icon(painterResource(R.drawable.ic_delete), "Delete ${lut.name}", Modifier.size(22.dp), tint = Mist)
                     }
                 }

@@ -25,6 +25,7 @@ class PlaybackTest : DeviceTest() {
         // The system photo picker labels each thumbnail "Video taken on ...".
         find(By.descStartsWith("Video taken")).click()
         device.wait(Until.findObject(By.text("Add")), 3_000)?.click()
+        find(By.text("D-Log drone footage")).click()
 
         waitUntil("clip playing") { vm { it.state.value.run { playing && !loading && error == null } && it.player.currentPosition > 300 } }
         find(By.textContains("3840 × 2160"))

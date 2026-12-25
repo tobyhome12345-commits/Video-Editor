@@ -13,12 +13,12 @@ import java.util.concurrent.Executors
 
 /**
  * Small pictures of what each LUT does, to look at before picking one. Each is the same strip of [SCENES] log photos,
- * side by side, put through the LUT at full strength. They're made one at a time on a low priority thread, so playback
+ * side by side, as this kind of log, put through the LUT at full strength. They're made one at a time on a low priority thread, so playback
  * always goes first, and kept in the app's cache, as reading a big LUT takes a moment.
  */
-class LutPreviews(private val context: Context, private val library: LutLibrary) {
+class LutPreviews(private val context: Context, private val library: LutLibrary, private val film: Film = Film.DLog) {
 
-    private val dir = File(context.cacheDir, "previews")
+    private val dir = File(context.cacheDir, if (film == Film.DLog) "previews" else "previews-${film.luts}")
     private val ready = LruCache<String, Bitmap>(16)
     private val worker = Executors.newSingleThreadExecutor { work ->
         Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); work.run() }, "LUT previews").apply { isDaemon = true }
@@ -47,6 +47,8 @@ class LutPreviews(private val context: Context, private val library: LutLibrary)
         picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
         library.load(lut.id).applyTo(pixels)
         val result = Bitmap.createBitmap(pixels, picture.width, picture.height, Bitmap.Config.ARGB_8888)
+        // An update of the app could change these, and they're only a few.
+        if (lut.builtIn) return result
         // Not being able to save it only means making it again next time.
         runCatching {
             dir.mkdirs()
@@ -58,7 +60,7 @@ class LutPreviews(private val context: Context, private val library: LutLibrary)
     }
 
     private fun scenes(): Bitmap = checkNotNull(
-        BitmapFactory.decodeResource(context.resources, R.drawable.lut_scenes, BitmapFactory.Options().apply { inScaled = false }),
+        BitmapFactory.decodeResource(context.resources, if (film == Film.SamsungLog) R.drawable.lut_scenes_s24 else R.drawable.lut_scenes, BitmapFactory.Options().apply { inScaled = false }),
     )
 
     private fun key(lut: LutEntry?) = lut?.id ?: "none"
@@ -67,7 +69,7 @@ class LutPreviews(private val context: Context, private val library: LutLibrary)
     private fun file(lut: LutEntry) = File(dir, "${lut.id}.jpg")
 
     companion object {
-        /** How many photos of the same size sit side by side in res/drawable-nodpi/lut_scenes.webp. */
+        /** How many photos of the same size sit side by side in res/drawable-nodpi/lut_scenes.webp and lut_scenes_s24.webp. */
         const val SCENES = 3
     }
 }

@@ -7,6 +7,7 @@ import androidx.media3.common.util.GlUtil
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.CubeLut
+import com.skygrade.app.grade.Film
 import com.skygrade.app.grade.GradeSettings
 import com.skygrade.app.grade.GradeShaderProgram
 import com.skygrade.app.grade.LutFade
@@ -94,17 +95,18 @@ class GradeEffectTest {
             Adjustments(contrast = -0.6f), Adjustments(saturation = 0.8f), Adjustments(saturation = -1f),
             Adjustments(strength = 0.75f, exposure = 0.5f, contrast = 0.3f, saturation = 0.2f),
         )
-        for (lut in listOf(null, testLut(33))) for (look in looks) {
+        for (film in Film.entries) for (lut in listOf(null, testLut(33))) for (look in looks) {
+            settings.film = film
             settings.lut = lut
             settings.adjustments = look
             val out = draw()
             var worst = 0f
             for (i in out.indices) {
                 val color = input(i % width, i / width).map { it / 1023f }.toFloatArray()
-                val expected = grade(color, lut, look)
+                val expected = grade(color, lut, look, film.ordinal)
                 for (c in 0..2) worst = maxOf(worst, abs(out[i][c] - expected[c] * 1023))
             }
-            assertTrue("$look with LUT ${lut != null} is off by $worst of 1023", worst < 4f)
+            assertTrue("$film: $look with LUT ${lut != null} is off by $worst of 1023", worst < 4f)
         }
     }
 

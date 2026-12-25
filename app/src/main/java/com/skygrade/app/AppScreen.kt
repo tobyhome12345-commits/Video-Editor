@@ -73,23 +73,33 @@ import kotlinx.coroutines.flow.first
 @Composable
 fun AppScreen(vm: PlayerViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { it?.let(vm::open) }
-    val files = rememberLauncherForActivityResult(OpenDocument()) { it?.let(vm::open) }
+    val gallery = rememberLauncherForActivityResult(PickVisualMedia()) { it?.let(vm::pick) }
+    val files = rememberLauncherForActivityResult(OpenDocument()) { it?.let(vm::pick) }
     val pickGallery = { gallery.launch(PickVisualMediaRequest(PickVisualMedia.VideoOnly)) }
     val pickFiles = { files.launch(arrayOf("video/*")) }
 
     var credits by rememberSaveable { mutableStateOf(false) }
-    // Where the clip grows out of: the button that was tapped for it.
+    // Where the clip grows out of: the small picture on the screen before it.
     var origin by remember { mutableStateOf(Rect.Zero) }
     // A clip that was already open, for example before turning the phone, is just there.
     val openedBefore = remember { state.uri }
+    val picked by vm.picked.collectAsStateWithLifecycle()
+    val clip = rememberLast(picked)
+    // Where the user came from stays put while a clip opens over it.
+    val lastPage = remember { arrayOf(Page.Home) }
+    val page = if (state.uri != null) lastPage[0] else if (picked != null) Page.Choose else if (credits) Page.Credits else Page.Home
+    SideEffect { lastPage[0] = page }
 
     Box(Modifier.fillMaxSize().background(Ink)) {
         AnimatedVisibility(state.uri == null, enter = slideInVertically(Motion.soft()) { it / 20 } + fadeIn(Motion.medium()), exit = fadeOut(Motion.medium())) {
             BackHandler(credits && state.uri == null) { credits = false }
-            AnimatedContent(credits, transitionSpec = { Motion.turnPage(forward = targetState) }, label = "page") { showCredits ->
-                if (showCredits) CreditsScreen { credits = false }
-                else HomeScreen(pickGallery, pickFiles, { origin = it }) { credits = true }
+            BackHandler(picked != null && state.uri == null, vm::forgetPicked)
+            AnimatedContent(page, transitionSpec = { Motion.turnPage(forward = targetState != Page.Home) }, label = "page") { shown ->
+                when (shown) {
+                    Page.Credits -> CreditsScreen { credits = false }
+                    Page.Choose -> clip?.let { ChooseScreen(it, vm::forgetPicked) { film, from -> origin = from; vm.open(it.uri, film) } }
+                    Page.Home -> HomeScreen(pickGallery, pickFiles) { credits = true }
+                }
             }
         }
         // Drawn over the home screen, so it gets every tap from the first moment.
@@ -100,16 +110,19 @@ fun AppScreen(vm: PlayerViewModel) {
     }
 }
 
+private enum class Page { Home, Credits, Choose }
+
+/** The warm glow at the bottom that the home screen and the ones around it share. */
+val Dusk = Brush.verticalGradient(0f to Ink, 0.55f to Color(0xFF10191D), 0.8f to Color(0xFF33251D), 1f to Color(0xFF6B3F22))
+
 @Composable
-private fun HomeScreen(onGallery: () -> Unit, onFiles: () -> Unit, onOrigin: (Rect) -> Unit, onCredits: () -> Unit) {
-    var galleryAt by remember { mutableStateOf(Rect.Zero) }
-    var filesAt by remember { mutableStateOf(Rect.Zero) }
+private fun HomeScreen(onGallery: () -> Unit, onFiles: () -> Unit, onCredits: () -> Unit) {
     val galleryTouch = remember { MutableInteractionSource() }
     val filesTouch = remember { MutableInteractionSource() }
     Column(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(0f to Ink, 0.55f to Color(0xFF10191D), 0.8f to Color(0xFF33251D), 1f to Color(0xFF6B3F22)))
+            .background(Dusk)
             .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
             .padding(28.dp),
@@ -119,16 +132,16 @@ private fun HomeScreen(onGallery: () -> Unit, onFiles: () -> Unit, onOrigin: (Re
         Image(painterResource(R.drawable.ic_logo), null, Modifier.size(150.dp))
         Text("SkyGrade", fontSize = 38.sp, fontWeight = FontWeight.Light, letterSpacing = 1.sp, color = Color.White)
         Spacer(Modifier.height(8.dp))
-        Text("Bring your D-Log footage to life", fontSize = 16.sp, color = Mist, textAlign = TextAlign.Center)
+        Text("Bring your footage to life", fontSize = 16.sp, color = Mist, textAlign = TextAlign.Center)
         Spacer(Modifier.height(44.dp))
         val wide = Modifier.widthIn(max = 420.dp).fillMaxWidth().height(58.dp)
         Button(
-            { onOrigin(galleryAt); onGallery() }, wide.onGloballyPositioned { galleryAt = it.boundsInRoot() }.pressable(galleryTouch, 0.97f),
+            onGallery, wide.pressable(galleryTouch, 0.97f),
             shape = RoundedCornerShape(18.dp), interactionSource = galleryTouch,
         ) { ButtonLabel(R.drawable.ic_gallery, "Choose from gallery") }
         Spacer(Modifier.height(12.dp))
         FilledTonalButton(
-            { onOrigin(filesAt); onFiles() }, wide.onGloballyPositioned { filesAt = it.boundsInRoot() }.pressable(filesTouch, 0.97f),
+            onFiles, wide.pressable(filesTouch, 0.97f),
             shape = RoundedCornerShape(18.dp), interactionSource = filesTouch,
             colors = ButtonDefaults.filledTonalButtonColors(Color.White.copy(alpha = 0.1f), Color.White),
         ) { ButtonLabel(R.drawable.ic_folder, "Browse files") }
@@ -226,14 +239,14 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
         val showTitle = showControls && !(landscape && state.error != null)
         AnimatedVisibility(showTitle, Modifier.align(Alignment.TopCenter).onSizeChanged { if (it.height > 0) topBar = it.height }, enter = Motion.fromTop, exit = Motion.toTop) {
             // There's more room up here in landscape.
-            TopBar(state, vm::close, vm::startExport) { if (landscape) stabBar(Modifier.width(430.dp)) }
+            TopBar(state, vm::close, vm::startExport) { if (landscape && state.film.gyro) stabBar(Modifier.width(430.dp)) }
         }
         AnimatedVisibility(
             showControls && state.error == null,
             Modifier.align(Alignment.BottomCenter).onSizeChanged { if (it.height > 0) bottomBar = it.height }, enter = Motion.fromBottom, exit = Motion.toBottom,
         ) {
             Transport(vm, state, landscape, {
-                if (!landscape) {
+                if (!landscape && state.film.gyro) {
                     stabBar(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp))
                     if (stab.on && stab.result?.aligned == false && stab.settings.gyroDelayMs == 0) Text(
                         "Looks shakier? This camera needs its gyro timing set in Advanced.",
@@ -241,10 +254,12 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
                     )
                     Spacer(Modifier.height(10.dp))
                 }
-                LutBar(luts, vm.previews, state.hdr, landscape, vm::selectLut, importLuts) { libraryOpen = true }
-                Spacer(Modifier.height(if (landscape) 4.dp else 10.dp))
+                val hasLuts = state.film.luts != null
+                if (state.hdr) HdrNote(hasLuts)
+                else if (hasLuts) LutBar(luts, vm.previews, landscape, vm::selectLut, importLuts) { libraryOpen = true }
+                if (state.hdr || hasLuts) Spacer(Modifier.height(if (landscape) 4.dp else 10.dp))
                 AdjustBar(
-                    adjust, luts.active != null, state.hdr, landscape, trim, state.durationMs,
+                    state.film.tools, adjust, luts.active != null, state.hdr, landscape, trim, state.durationMs,
                     vm::setAdjust, vm::trimTo, vm::endScrub, vm::resetTrim,
                 ) { adjusting = it }
             }) { scrubbing = it }
@@ -263,7 +278,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
 }
 
 /**
- * The clip's thumbnail, growing out of the button it was picked with. The player starts at the same moment
+ * The clip's thumbnail, growing out of the small one the user saw before. The player starts at the same moment
  * underneath, and shows through as soon as it's ready.
  */
 @Composable
@@ -342,7 +357,8 @@ private fun TopBar(state: PlayerState, onClose: () -> Unit, onExport: () -> Unit
             Text(state.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // These keep their place while they're empty, so the picture under them doesn't shift.
             Text(state.details, color = Mist, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (state.error == null) Crossfade(state.gyro?.found, animationSpec = Motion.medium(), label = "gyro") { found ->
+            if (state.error == null && !state.film.gyro) Text(state.film.label, color = Mist, fontSize = 13.sp)
+            else if (state.error == null) Crossfade(state.gyro?.found, animationSpec = Motion.medium(), label = "gyro") { found ->
                 Text(when (found) { null -> ""; true -> "Gyro data found"; false -> "No gyro data" }, color = if (found == true) Amber else Mist, fontSize = 13.sp)
             }
         }

@@ -32,26 +32,28 @@ import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.Tool
 import com.skygrade.app.grade.Trim
 
-/** Pick a tool, then use its slider. One slider at a time leaves the picture in view. */
+/** Trim and the [offered] sliders. Pick a tool, then use its slider. One slider at a time leaves the picture in view. */
 @Composable
 fun AdjustBar(
-    adjust: Adjustments, hasLut: Boolean, hdr: Boolean, landscape: Boolean, trim: Trim?, duration: Long,
+    offered: List<Tool>, adjust: Adjustments, hasLut: Boolean, hdr: Boolean, landscape: Boolean, trim: Trim?, duration: Long,
     onChange: (Tool, Float) -> Unit, onTrim: (start: Long, end: Long, showStart: Boolean) -> Unit, onTrimDone: () -> Unit,
     onTrimReset: () -> Unit, onAdjusting: (Boolean) -> Unit,
 ) {
     // Null means trim.
     var picked by rememberSaveable { mutableStateOf<Tool?>(Tool.Exposure) }
-    val tool = picked.takeUnless { hdr }
+    val shownTools = if (hdr) emptyList() else offered
+    // The last clip may have had a slider that this one doesn't.
+    val tool = if (hdr) null else picked?.let { if (it in shownTools) it else Tool.Exposure }
     val tools = @Composable { modifier: Modifier ->
         // One highlight that glides to the picked tool.
-        val count = if (hdr) 1 else Tool.entries.size + 1
-        val spot = animateFloatAsState(if (tool == null) count - 1f else tool.ordinal.toFloat(), Motion.soft(), label = "tool")
+        val count = shownTools.size + 1
+        val spot = animateFloatAsState(if (tool == null) count - 1f else shownTools.indexOf(tool).toFloat(), Motion.soft(), label = "tool")
         Row(modifier.drawBehind {
             val gap = 4.dp.toPx()
             val each = (size.width - gap * (count - 1)) / count
             drawRoundRect(Color.White.copy(alpha = 0.16f), Offset(spot.value * (each + gap), 0f), Size(each, size.height), CornerRadius(14.dp.toPx()))
         }, Arrangement.spacedBy(4.dp)) {
-            if (!hdr) for (t in Tool.entries)
+            for (t in shownTools)
                 ToolButton(t.label, t.text(adjust[t]), adjust[t] != t.default, t == tool, Modifier.weight(1f)) { picked = t }
             ToolButton("Trim", formatTimeExact(trim?.length ?: duration), trim != null, tool == null, Modifier.weight(1f)) { picked = null }
         }
@@ -65,7 +67,7 @@ fun AdjustBar(
         }
     }
     if (landscape) Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-        tools(if (hdr) Modifier.width(90.dp) else Modifier.width(400.dp))
+        tools(Modifier.width(if (hdr) 90.dp else 80.dp * (shownTools.size + 1)))
         Spacer(Modifier.width(16.dp))
         slider(Modifier.weight(1f))
     } else Column {

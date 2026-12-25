@@ -80,7 +80,7 @@ class ClipExporter(private val context: Context) {
             val path = withContext(Dispatchers.IO) { pathOf(target) }
             look.strict = true
             look.startUs = (trim?.start ?: 0) * 1000
-            val tenBitLevel = withContext(Dispatchers.IO) { tenBitLevel(format) }
+            val tenBitLevel = withContext(Dispatchers.IO) { tenBitLevel(format, look) }
             val result = try {
                 transform(source, trim, look, bitrate, tenBitLevel, path, onProgress)
             } catch (e: ExportException) {
@@ -109,9 +109,9 @@ class ClipExporter(private val context: Context) {
         val edited = EditedMediaItem.Builder(item).setEffects(Effects(emptyList(), listOf(GradeEffect(look)))).build()
         val decoders = DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build()
         val transformer = Transformer.Builder(context)
-            .setVideoFrameProcessorFactory(GradeFrameProcessorFactory(canRedraw = false, tenBitOutput = tenBitLevel != null))
+            .setVideoFrameProcessorFactory(GradeFrameProcessorFactory(look, canRedraw = false, tenBitOutput = tenBitLevel != null))
             .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, decoders, Clock.DEFAULT, /* logSessionId= */ null))
-            .setEncoderFactory(SameSizeEncoderFactory(context, bitrate, tenBitLevel))
+            .setEncoderFactory(SameSizeEncoderFactory(context, look, bitrate, tenBitLevel))
             .build()
         val progress = launch {
             val holder = ProgressHolder()
@@ -137,8 +137,8 @@ class ClipExporter(private val context: Context) {
     }
 
     /** The best 10-bit HEVC level for saving [format], or null if the clip or the phone only does 8 bits. */
-    private fun tenBitLevel(format: Format): Int? {
-        if (!format.isTenBit() || ColorInfo.isTransferHdr(format.colorInfo) || !gpuGivesTenBit()) return null
+    private fun tenBitLevel(format: Format, look: GradeSettings): Int? {
+        if (!format.isTenBit() || look.isHdr(format.colorInfo) || !gpuGivesTenBit()) return null
         return EncoderUtil.getSupportedEncoders(MimeTypes.VIDEO_H265)
             .filter { EncoderUtil.isSizeSupported(it, MimeTypes.VIDEO_H265, format.width, format.height) }
             .map { EncoderUtil.findHighestSupportedEncodingLevel(it, MimeTypes.VIDEO_H265, CodecProfileLevel.HEVCProfileMain10) }
@@ -202,7 +202,9 @@ class ClipExporter(private val context: Context) {
  * Media3 can quietly shrink a video that the phone's encoder finds too big. This tries the other codec
  * instead, and fails if neither can keep the original size.
  */
-private class SameSizeEncoderFactory(context: Context, bitrate: Int, private val tenBitLevel: Int?) : Codec.EncoderFactory {
+private class SameSizeEncoderFactory(
+    context: Context, private val look: GradeSettings, bitrate: Int, private val tenBitLevel: Int?,
+) : Codec.EncoderFactory {
     private val base = DefaultEncoderFactory.Builder(context)
         .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).apply {
             if (tenBitLevel != null) setEncodingProfileLevel(CodecProfileLevel.HEVCProfileMain10, tenBitLevel)
@@ -213,7 +215,7 @@ private class SameSizeEncoderFactory(context: Context, bitrate: Int, private val
         base.createForAudioEncoding(format, logSessionId)
 
     override fun createForVideoEncoding(format: Format, logSessionId: LogSessionId?): Codec {
-        val hdr = ColorInfo.isTransferHdr(format.colorInfo)
+        val hdr = look.isHdr(format.colorInfo)
         val codecs = when {
             hdr || tenBitLevel != null -> listOf(MimeTypes.VIDEO_H265)
             format.sampleMimeType == MimeTypes.VIDEO_H264 -> listOf(MimeTypes.VIDEO_H264, MimeTypes.VIDEO_H265)
