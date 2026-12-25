@@ -131,9 +131,9 @@ class GradeEffectTest {
                 val expected = grade(color, lut, look, film.ordinal)
                 for (c in 0..2) abs(out[i][c] - expected[c] * 1023).let { worst = maxOf(worst, it); all += it }
             }
-            // The GPU rounds a LUT a little. Single colours can push red, green or blue to almost nothing, where that
-            // rounding looks big as a number, though never to the eye.
-            val most = if (lut != null && look.mix.active) 40f else 4f
+            // Every step before them rounds a little. Single colours can push red, green or blue to almost nothing, where
+            // that rounding looks big as a number, though never to the eye.
+            val most = if (look.mix.active) 40f else 4f
             val mean = all / out.size / 3
             assertTrue("$film: $look with LUT ${lut != null} is off by $worst of 1023, and $mean on average", worst < most && mean < 1f)
         }

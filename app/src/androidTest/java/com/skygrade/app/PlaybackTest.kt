@@ -55,7 +55,8 @@ class PlaybackTest : DeviceTest() {
 
         // Plays on from there to the end, then replays.
         find(By.desc("Play")).click()
-        find(By.desc("Replay")).click()
+        // An emulator can lose a frame, and then the app takes half a minute to notice and restart the player.
+        find(By.desc("Replay"), 90_000).click()
         find(By.desc("Pause"))
         waitUntil("replay from the start") { vm { it.player.currentPosition } in 1..3_000 }
 

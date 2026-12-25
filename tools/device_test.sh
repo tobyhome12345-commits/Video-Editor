@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 # Installs the APKs on the running emulator, runs the on-device tests and collects the screenshots.
 set -u
-# Usage: device_test.sh <apks dir> <results dir> <colour|look|film|play|export|gyro|motion> <core|all>
+# Usage: device_test.sh <apks dir> <results dir> <colour|look|luts|film|ownluts|play|export|gyro|motion> <core|all>
 # Every push runs the core app tests, to keep it quick. Starting the workflow by hand runs all of them.
 apks=$1; out=$2; suite=$3; amount=$4; pkg=com.skygrade.app
 mkdir -p "$out"
 case "$suite-$amount" in
   colour-*) tests="$pkg.GradeEffectTest" ;;
-  look-core) tests="$pkg.AdjustTest,$pkg.LutTest#importFromFiles_compareByFinger_andSwitchLooks,$pkg.LutTest#previews_showEachLook_beforePickingIt" ;;
-  look-all) tests="$pkg.AdjustTest,$pkg.LutTest" ;;
-  film-*) tests="$pkg.FilmTest" ;;
+  look-*) tests="$pkg.AdjustTest" ;;
+  luts-core) tests="$pkg.LutTest#importFromFiles_compareByFinger_andSwitchLooks,$pkg.LutTest#previews_showEachLook_beforePickingIt" ;;
+  luts-all) tests="$pkg.LutTest" ;;
+  film-*) tests="$pkg.FilmTest#eachAnswer_getsItsOwnTools" ;;
+  ownluts-*) tests="$pkg.FilmTest#ownLuts_canStillBeAdded_forBothKinds,$pkg.FilmTest#samsungLogWithAnHdrLabel_isLeftAsItWasFilmed" ;;
   export-*) tests="$pkg.ExportTest" ;;
-  motion-*) tests="$pkg.MotionTest" ;;
+  # The other one only measures how fast an emulator plays, which says nothing about a phone.
+  motion-core) tests="$pkg.MotionTest#halfwayFrames_andTapsStillWork,$pkg.MotionTest#export_endsWithATick,$pkg.MotionTest#removedAnimations_areReallyGone" ;;
+  motion-all) tests="$pkg.MotionTest" ;;
   gyro-*) tests="$pkg.GyroTest" ;;
   play-core)
     tests="$pkg.LutTest#lutStaysOn_whilePlaying_scrubbing_andInLandscape"

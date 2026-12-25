@@ -90,6 +90,8 @@ class GyroTest : DeviceTest() {
         // The first steadied frame needs a new shader, which can take an emulator without a graphics card many seconds.
         waitForPicture("steadied picture") { difference(shaky, it) > 2 }
         Thread.sleep(3000)
+        // Again, as the picture also moves up when there's a line of text below it.
+        waitForPicture("still steadied") { difference(shaky, it) > 2 }
         val steady = picture()
         shot("26_stabilised")
         val moved = difference(shaky, steady)

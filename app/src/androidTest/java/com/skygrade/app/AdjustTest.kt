@@ -28,12 +28,16 @@ class AdjustTest : DeviceTest() {
 
     /** One colour changes, and the others stay as they were. */
     @Test fun singleColours_changeOnTheirOwn() {
-        openAndWait(addToGallery("flight_4k_8bit.mp4"))
+        // A small clip, as this says nothing about size and 4K takes an emulator minutes.
+        openAndWait(addToGallery("wide_gamut_tag.mp4"))
+        setSplit(0f)
+        val plain = picture()
         vm { v -> v.selectLut(v.luts.value.library.first { it.name == "Vibrant" }) }
         waitUntil("LUT on") { vm { it.luts.value.active != null } }
-        setSplit(0f)
-        val start = picture()
         openTab("One colour")
+        waitForPicture("the LUT shows") { difference(plain, it, 0.02f, 0.98f) > 3 }
+        Thread.sleep(2000) // it fades in
+        val start = picture()
         shot("24_one_colour")
         fun drag(hue: Hue, part: HuePart, to: Float) {
             find(By.desc(hue.label)).click()
@@ -52,8 +56,9 @@ class AdjustTest : DeviceTest() {
         drag(Hue.Purple, HuePart.Brightness, -0.6f)
         shot("25_one_colour_changed")
         val look = vm { it.adjust.value }
-        val error = difference(start, picture(), 0.02f, 0.98f) { grade(colour(it), null, look.copy(strength = 1f), film = 0, lutOn = 1.0) }
-        assertTrue("on-screen colours are off by $error of 255", error < 3.0)
+        waitForPicture("the right colours") { now ->
+            difference(start, now, 0.02f, 0.98f) { grade(colour(it), null, look.copy(strength = 1f), film = 0, lutOn = 1.0) } < 3.0
+        }
         assertTrue("nothing changed", difference(start, picture(), 0.02f, 0.98f) > 1)
 
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }

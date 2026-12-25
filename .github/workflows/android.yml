@@ -24,7 +24,16 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
+      # The finished stabiliser. It only has to be built again when its source changes, which is rare.
       - uses: actions/cache@v4
+        id: stabiliser
+        with:
+          path: |
+            app/src/main/jniLibs
+            app/src/androidTest/assets/gopro_hero6.mp4
+          key: stabiliser-${{ hashFiles('native/**/*.rs', 'native/**/*.glsl', 'native/Cargo.*', 'native/src/**', 'tools/build_native.sh', 'tools/get_gyro_clip.sh') }}
+      - uses: actions/cache@v4
+        if: steps.stabiliser.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cargo/registry
@@ -33,6 +42,7 @@ jobs:
           key: native-${{ hashFiles('native/**/*.rs', 'native/Cargo.*', 'tools/build_native.sh') }}
           restore-keys: native-
       - name: Build the stabiliser
+        if: steps.stabiliser.outputs.cache-hit != 'true'
         run: |
           rustup target add aarch64-linux-android x86_64-linux-android
           bash tools/build_native.sh arm64-v8a x86_64
@@ -65,7 +75,9 @@ jobs:
         include:
           - { suite: colour, gpu: swangle_indirect }
           - { suite: look, gpu: swiftshader_indirect }
+          - { suite: luts, gpu: swiftshader_indirect }
           - { suite: film, gpu: swiftshader_indirect }
+          - { suite: ownluts, gpu: swiftshader_indirect }
           - { suite: play, gpu: swiftshader_indirect }
           - { suite: export, gpu: swiftshader_indirect }
           - { suite: gyro, gpu: swiftshader_indirect }

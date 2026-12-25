@@ -391,7 +391,8 @@ private fun Transport(
     Column(
         Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
+            // In landscape there's always video behind the controls, so it gets dark sooner to keep them readable.
+            .background(Brush.verticalGradient(0f to Color.Transparent, (if (landscape) 0.3f else 0.5f) to Color.Black.copy(alpha = if (landscape) 0.6f else 0.4f), 1f to Color.Black.copy(alpha = 0.8f)))
             .windowInsetsPadding(barInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
             .padding(top = 24.dp, bottom = if (landscape) 4.dp else 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
