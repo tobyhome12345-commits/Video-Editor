@@ -6,7 +6,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -35,16 +34,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.BarSize
 import com.skygrade.app.grade.BarStyle
+import com.skygrade.app.grade.Border
 import com.skygrade.app.grade.ColourMix
 import com.skygrade.app.grade.FilmBars
 import com.skygrade.app.grade.Hue
 import com.skygrade.app.grade.HuePart
+import com.skygrade.app.grade.Title
 import com.skygrade.app.grade.Tool
 import com.skygrade.app.grade.Trim
 
@@ -55,7 +57,7 @@ private enum class Tab(val label: String, val icon: Int, val weight: Float = 1f,
     Light("Light", R.drawable.ic_light, tools = listOf(Tool.Exposure, Tool.Contrast, Tool.Highlights, Tool.Shadows, Tool.Vignette, Tool.Glow)),
     Colour("Colour", R.drawable.ic_colour, tools = listOf(Tool.Strength, Tool.Saturation, Tool.Warmth)),
     OneColour("One colour", R.drawable.ic_one_colour, 1.4f),
-    Bars("Bars", R.drawable.ic_bars),
+    Frame("Frame", R.drawable.ic_bars),
     Trim("Trim", R.drawable.ic_trim),
 }
 
@@ -64,7 +66,7 @@ private val PanelHeight = 148.dp
 private val PanelHeightWide = 62.dp
 
 /**
- * Stabilising, LUTs, the [offered] sliders, single colours, film bars and trim. Pick a tab, then a tool, then use it.
+ * Stabilising, LUTs, the [offered] sliders, single colours, what goes around and on the picture, and trim. Pick a tab, then a tool, then use it.
  * The tabs are at the bottom, so they stay under your thumb while what's above them changes. [steady] and [luts] are
  * only there if this clip has a use for them.
  */
@@ -72,7 +74,8 @@ private val PanelHeightWide = 62.dp
 fun AdjustBar(
     steady: (@Composable () -> Unit)?, isSteady: Boolean, luts: (@Composable () -> Unit)?,
     offered: List<Tool>, adjust: Adjustments, hasLut: Boolean, hdr: Boolean, landscape: Boolean, trim: Trim?, duration: Long,
-    bars: FilmBars, onBars: (FilmBars) -> Unit,
+    bars: FilmBars, onBars: (FilmBars) -> Unit, border: Border, onBorder: (Border) -> Unit,
+    title: Title, onTitle: (Title) -> Unit, onEditTitle: (Boolean) -> Unit,
     onChange: (Tool, Float) -> Unit, onMix: (Hue, HuePart, Float) -> Unit,
     onTrim: (start: Long, end: Long, showStart: Boolean) -> Unit, onTrimDone: () -> Unit,
     onTrimReset: () -> Unit, onAdjusting: (Boolean) -> Unit,
@@ -82,8 +85,9 @@ fun AdjustBar(
     var colour by rememberSaveable { mutableStateOf(Tool.Saturation) }
     var hue by rememberSaveable { mutableStateOf(Hue.Orange) }
     var part by rememberSaveable { mutableStateOf(HuePart.Richness) }
+    var frame by rememberSaveable { mutableStateOf(FramePart.Bars) }
     val tabs = Tab.entries.filter {
-        when (it) { Tab.Steady -> steady != null; Tab.Luts -> luts != null; Tab.Bars, Tab.Trim -> true; else -> !hdr }
+        when (it) { Tab.Steady -> steady != null; Tab.Luts -> luts != null; Tab.Frame, Tab.Trim -> true; else -> !hdr }
     }
     // The last clip may have had a tab that this one doesn't.
     val tab = if (picked in tabs) picked else if (hdr) Tab.Trim else Tab.Light
@@ -125,7 +129,18 @@ fun AdjustBar(
                         parts(side)
                     }
                 }
-                Tab.Bars -> BarsPicker(bars, hdr, landscape, onBars)
+                Tab.Frame -> FramePanel(frame, { frame = it }, when (frame) {
+                    FramePart.Bars -> null
+                    FramePart.Border -> border.style.label.takeIf { border.on }
+                    FramePart.Title -> title.time.note.takeIf { title.on }
+                },
+                    { when (it) { FramePart.Bars -> bars.on; FramePart.Border -> border.on; FramePart.Title -> title.on } }, landscape) { part ->
+                    when (part) {
+                        FramePart.Bars -> BarsPicker(bars, hdr, landscape, onBars)
+                        FramePart.Border -> BorderPicker(border, landscape, onBorder)
+                        FramePart.Title -> TitlePicker(title, landscape, onTitle, onEditTitle)
+                    }
+                }
                 Tab.Trim -> Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val length = @Composable { Text(
                         "Keeping ${formatTimeExact(trim?.length ?: duration)}", color = if (trim != null) Amber else Mist,
@@ -145,7 +160,7 @@ fun AdjustBar(
             Tab.Luts -> hasLut
             Tab.Light, Tab.Colour -> it.tools.any { tool -> tool in offered && adjust[tool] != tool.default }
             Tab.OneColour -> adjust.mix.active
-            Tab.Bars -> bars.on
+            Tab.Frame -> bars.on || border.on || title.on
             Tab.Trim -> trim != null
         } }, if (landscape) side else Modifier.fillMaxWidth().padding(horizontal = 8.dp)) { picked = it }
     }
@@ -240,21 +255,13 @@ private fun BarsPicker(bars: FilmBars, hdr: Boolean, landscape: Boolean, onChang
             onChange(FilmBars(if (bars.on) bars.style else BarStyle.Black, BarSize.entries[it]))
         }
     }
-    if (landscape) {
-        val scroll = rememberScrollState()
-        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp).height(50.dp).fadingEnds(scroll).horizontalScroll(scroll), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            look(Modifier.width(52.dp * styles.size))
-            size(Modifier.width(60.dp * BarSize.entries.size))
-        }
-    } else Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp)) {
-        look(Modifier.fillMaxWidth())
-        size(Modifier.fillMaxWidth())
-    }
+    look(if (landscape) Modifier.width(52.dp * styles.size) else Modifier.fillMaxWidth())
+    size(if (landscape) Modifier.width(60.dp * BarSize.entries.size) else Modifier.fillMaxWidth())
 }
 
 /** A row where one thing is picked, with a highlight that glides to it. */
 @Composable
-fun Choices(name: String, options: List<String>, picked: Int, modifier: Modifier, onPick: (Int) -> Unit) {
+fun Choices(name: String, options: List<String>, picked: Int, modifier: Modifier, fonts: List<FontFamily>? = null, onPick: (Int) -> Unit) {
     var last by remember { mutableIntStateOf(picked.coerceAtLeast(0)) }
     if (picked >= 0) last = picked
     val spot = animateFloatAsState(last.toFloat(), Motion.soft(), label = name)
@@ -268,7 +275,7 @@ fun Choices(name: String, options: List<String>, picked: Int, modifier: Modifier
         options.forEachIndexed { i, option ->
             Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).selectable(i == picked, role = Role.RadioButton) { onPick(i) }, Alignment.Center) {
                 val color by animateColorAsState(if (i == picked) Color.White else Quiet, Motion.quick(), label = option)
-                Text(option, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                Text(option, color = color, fontSize = if (fonts == null) 13.sp else 17.sp, fontWeight = FontWeight.Medium, fontFamily = fonts?.get(i), maxLines = 1)
             }
         }
     }
@@ -278,7 +285,7 @@ fun Choices(name: String, options: List<String>, picked: Int, modifier: Modifier
 private class Item(val label: String, val value: String, val changed: Boolean)
 
 /** Fades out the sides where there's more to scroll to. */
-private fun Modifier.fadingEnds(scroll: ScrollState) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+fun Modifier.fadingEnds(scroll: ScrollState) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
     drawContent()
     val edge = 14.dp.toPx()
     fun fade(from: Float, to: Float, more: Int) {

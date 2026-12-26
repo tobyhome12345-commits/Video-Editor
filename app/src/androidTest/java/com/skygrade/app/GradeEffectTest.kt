@@ -9,6 +9,10 @@ import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.BarMove
 import com.skygrade.app.grade.BarSize
 import com.skygrade.app.grade.BarStyle
+import com.skygrade.app.grade.Border
+import com.skygrade.app.grade.BorderMove
+import com.skygrade.app.grade.BorderSize
+import com.skygrade.app.grade.BorderStyle
 import com.skygrade.app.grade.ColourMix
 import com.skygrade.app.grade.CubeLut
 import com.skygrade.app.grade.Film
@@ -19,6 +23,9 @@ import com.skygrade.app.grade.GradeSettings
 import com.skygrade.app.grade.GradeShaderProgram
 import com.skygrade.app.grade.LutFade
 import com.skygrade.app.grade.TenBitGlObjectsProvider
+import com.skygrade.app.grade.Title
+import com.skygrade.app.grade.TitlePlace
+import com.skygrade.app.grade.TitleTime
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -58,6 +65,8 @@ class GradeEffectTest {
     /** Something else to draw, if a test needs it. */
     private var scene: ((Int, Int) -> IntArray)? = null
 
+    private var timeUs = 0L
+
     /** How different one row is from the next. */
     private var rowStep = 300
 
@@ -83,7 +92,7 @@ class GradeEffectTest {
             GLES30.GL_RGBA, GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, pixels)
 
         GlUtil.focusFramebufferUsingCurrentContext(output.fboId, width, outHeight)
-        shader.drawFrame(frame, 0)
+        shader.drawFrame(frame, timeUs)
         val read = ByteBuffer.allocateDirect(width * outHeight * 4).order(ByteOrder.nativeOrder())
         GLES30.glReadPixels(0, 0, width, outHeight, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, read)
         GlUtil.checkGlError()
@@ -295,6 +304,72 @@ class GradeEffectTest {
             val out = draw(w, h, h)
             for (x in 0 until w step 5) for (c in 0..2) assertEquals("$film, x=$x", scene!!(x, 0)[c].toFloat(), out[100 * w + x][c].toFloat(), 2f)
         }
+    }
+
+    /** Everything goes between the film bars, and a crop in the saved video looks just like the preview. */
+    @Test fun bordersGoInsideTheFilmBars_andThePictureShrinksToFit() {
+        val w = 640
+        val h = 360
+        val rows = BarSize.Cinema.rows(w, h)
+        val bar = (h - rows) / 2
+        scene = { x, y -> intArrayOf(100 + x, 100 + y * 2, 500) }
+        settings.split = 0f
+        settings.border = BorderMove(Border(BorderStyle.White, BorderSize.Thick))
+        for (bars in listOf(BarStyle.Off, BarStyle.Black, BarStyle.Crop)) {
+            settings.bars = BarMove(FilmBars(bars, BarSize.Cinema))
+            val out = draw(w, h, h)
+            val off = if (bars == BarStyle.Off) 0 else bar
+            val t = (Border(size = BorderSize.Thick).step(w.toFloat(), (h - off * 2).toFloat()))
+            val size = (w - 2 * t) / w
+            for (y in 0 until h) for (x in 0 until w step 3) {
+                val from = maxOf(t - x - 1, x - (w - t), t - (y - off) - 1, (y - off) - (h - off * 2 - t))
+                val here = out[y * w + x]
+                if (y < off || y >= h - off) assertArrayEquals("$bars, x=$x, y=$y is a bar", intArrayOf(0, 0, 0), here)
+                else if (from > 1f) assertArrayEquals("$bars, x=$x, y=$y is the border", intArrayOf(1023, 1023, 1023), here)
+                else if (from < -1f) {
+                    assertEquals("$bars, x=$x, y=$y", 100 + w / 2f + (x - w / 2f) / size, here[0].toFloat(), 4f)
+                    assertEquals("$bars, x=$x, y=$y", 100 + 2 * (h / 2f + (y - h / 2f) / size), here[1].toFloat(), 6f)
+                }
+            }
+        }
+        for (style in BorderStyle.entries) {
+            settings.border = BorderMove(Border(style, text = "Belfast"))
+            settings.title = Title("Hello", place = TitlePlace.Middle)
+            settings.titleAt = 0.5f
+            settings.crop = false
+            val preview = draw(w, h, h)
+            settings.crop = true
+            val export = draw(w, h, rows)
+            var off = 0f
+            for (y in 0 until rows) for (x in 0 until w step 3) for (c in 0..2) off += abs(preview[(y + bar) * w + x][c] - export[y * w + x][c])
+            off /= rows * (w / 3) * 3
+            assertTrue("$style in a crop is off by $off of 1023", off < 2f)
+        }
+    }
+
+    @Test fun titlesAreWhereAndWhenTheyShouldBe() {
+        val w = 640
+        val h = 360
+        scene = { _, _ -> intArrayOf(300, 300, 300) }
+        settings.split = 0f
+        settings.kept = 0L..20_000_000L
+        /** The rows that have white letters. The GPU's first row is at the bottom. */
+        fun rows() = draw(w, h, h).let { out -> (0 until h).filter { y -> (0 until w).any { x -> out[y * w + x][0] > 1000 } } }
+        for (place in TitlePlace.entries) {
+            settings.title = Title("Belfast", place = place)
+            settings.titleAt = place.at
+            val at = rows()
+            assertTrue("$place has letters", at.size in 15..60)
+            val middle = 1f - (at.first() + at.last()) / 2f / h
+            assertTrue("$place is at $middle", when (place) { TitlePlace.Top -> middle < 0.25f; TitlePlace.Middle -> abs(middle - 0.5f) < 0.06f; TitlePlace.Bottom -> middle > 0.75f })
+        }
+        settings.title = Title("Belfast", time = TitleTime.Start)
+        timeUs = 2_000_000
+        assertTrue("shown at the start", rows().isNotEmpty())
+        timeUs = 9_000_000
+        assertTrue("gone after that", rows().isEmpty())
+        settings.holdTitle = true
+        assertTrue("but not while you're working on it", rows().isNotEmpty())
     }
 
     @Test fun hdrClipsAreLeftAlone() {

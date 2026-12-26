@@ -12,10 +12,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import com.skygrade.app.grade.BarSize
 import com.skygrade.app.grade.BarStyle
+import com.skygrade.app.grade.Border
+import com.skygrade.app.grade.BorderStyle
 import com.skygrade.app.grade.CubeLut
 import com.skygrade.app.grade.FilmBars
 import com.skygrade.app.grade.Hue
 import com.skygrade.app.grade.HuePart
+import com.skygrade.app.grade.TitleFont
+import com.skygrade.app.grade.TitlePlace
 import com.skygrade.app.grade.Tool
 import org.junit.Assert.*
 import org.junit.Test
@@ -204,7 +208,7 @@ class ExportTest : DeviceTest() {
     @Test fun filmBars_lookRight_andACropMakesTheVideoWider() {
         openAndWait(addToGallery("flight_4k_8bit.mp4"))
         val original = picture()
-        openTab("Bars")
+        openTab("Frame")
         // Only the top 8% of what picture() sees is a bar, on both sides of the before/after line.
         fun bar() = picture().let { p -> listOf(0.25f, 0.75f).map { colour(p.getPixel((p.width * it).toInt(), p.height * 3 / 100))[1] } }
         find(By.text("Cinema")).click()
@@ -232,7 +236,7 @@ class ExportTest : DeviceTest() {
         // An upright clip gets bars that are as big a part of it.
         val source = addToGallery("portrait.mp4")
         openAndWait(source)
-        openTab("Bars")
+        openTab("Frame")
         find(By.text("Crop")).click()
         find(By.text("Cinema")).click()
         vm { it.trimTo(500, 2000, true); it.startExport() }
@@ -245,6 +249,46 @@ class ExportTest : DeviceTest() {
         val same = android.graphics.Bitmap.createBitmap(was, 0, (1920 - 1432) / 2, 1080, 1432)
         val error = difference(same, now, 0f, 1f)
         assertTrue("the cropped picture is off by $error of 255", error < 6.0)
+    }
+
+    @Test fun bordersAndTitles_areTheSameInTheSavedVideo() {
+        val source = addToGallery("gopro_hero6.mp4")
+        openAndWait(source)
+        val original = picture()
+        openTab("Frame")
+        find(By.text("Cinema")).click()
+        find(By.text("Border")).click()
+        find(By.desc("Photo print")).click()
+        find(By.text("Add words")).click()
+        find(By.desc("Words on the border")).text = "best day ever!"
+        find(By.text("Done")).click()
+        waitUntil("words on the border") { vm { it.border.value } == Border(BorderStyle.Print, text = "best day ever!") }
+        waitUntil("the sheet is gone") { !device.hasObject(By.text("Done")) }
+        find(By.text("Title")).click()
+        find(By.text("Add a title")).click()
+        find(By.desc("Title")).text = "Belfast\nfrom above"
+        find(By.text("Classic")).click()
+        shot("39_writing_a_title")
+        find(By.text("Done")).click()
+        waitUntil("the sheet is gone") { !device.hasObject(By.text("Done")) }
+        find(By.text("Top")).click()
+        waitUntil("at the top") { vm { it.title.value.place } == TitlePlace.Top }
+        find(By.text("Bottom")).click()
+        find(By.text("Start")).click()
+        waitUntil("the title") { vm { it.title.value.run { text == "Belfast\nfrom above" && font == TitleFont.Classic && place == TitlePlace.Bottom } } }
+        find(By.text("First 4 seconds"))
+        vm { it.pause(); it.setSplit(0f); it.scrubTo(1500); it.endScrub() }
+        waitForPicture("something new") { difference(original, it, 0f, 1f) > 10 }
+        Thread.sleep(2000)
+        shot("39_border_and_title")
+        val preview = picture()
+        vm { it.startExport() }
+        val now = frame((waitForExport() as ExportState.Done).video, 1500)
+        save("40_border_and_title_saved", now)
+        // The same part of it that picture() gives.
+        val part = android.graphics.Bitmap.createBitmap(now, 0, (now.height - now.width / 2) / 2, now.width, now.width / 2)
+        val error = difference(android.graphics.Bitmap.createScaledBitmap(part, preview.width, preview.height, true), preview, 0f, 1f)
+        assertTrue("the saved picture is off by $error of 255", error < 8.0)
     }
 
     @Test fun otherClips_exportAtFullSize_orSayWhyNot() {

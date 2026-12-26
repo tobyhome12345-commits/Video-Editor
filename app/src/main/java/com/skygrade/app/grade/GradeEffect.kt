@@ -2,8 +2,10 @@ package com.skygrade.app.grade
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Typeface
 import android.opengl.GLES30
 import android.util.Half
+import androidx.media3.common.C
 import androidx.media3.common.ColorInfo
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.Size
@@ -12,7 +14,9 @@ import androidx.media3.effect.GlEffect
 import com.skygrade.app.gyro.Stabiliser
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /** Steadies frames with the path that [stabiliser] worked out. [shader] is for the clip's lens. */
 class Steady(val stabiliser: Stabiliser, val shader: String)
@@ -32,6 +36,24 @@ class GradeSettings {
     @Volatile var adjustments: Adjustments = Adjustments()
 
     @Volatile var bars: BarMove = BarMove(FilmBars())
+
+    @Volatile var border: BorderMove = BorderMove(Border())
+
+    @Volatile var title: Title = Title()
+
+    /** Where the title is: 0 is the top and 1 is the bottom. It glides from one to the other. */
+    @Volatile var titleAt: Float = title.place.at
+
+    /** Shows the title no matter when it's due, for while the user is working on it. */
+    @Volatile var holdTitle: Boolean = false
+
+    /** The part of the clip that's kept, in microseconds. Titles at the start or the end go by this. */
+    @Volatile var kept: LongRange = 0L..0L
+
+    /** How bright white paper is in an HDR clip, as light. White itself would be blinding. */
+    @Volatile var paper: Float = PQ_PAPER
+
+    fun setPaper(clip: ColorInfo?) { paper = if (clip?.colorTransfer == C.COLOR_TRANSFER_HLG) HLG_PAPER else PQ_PAPER }
 
     /** Whether [BarStyle.Crop] makes the frame smaller. The preview's frame can't change size, so there it's black. */
     var crop: Boolean = false
@@ -65,6 +87,12 @@ class GradeSettings {
 
     /** Counts drawn frames, so an animation on a paused clip never asks for more than the phone can draw. */
     @Volatile var drawn: Int = 0
+
+    private companion object {
+        /** Both are 203 nits, which is what white is meant to be in HDR. HLG goes up to 1000 and PQ to 10000. */
+        const val HLG_PAPER = 0.265f
+        const val PQ_PAPER = 0.0203f
+    }
 }
 
 /**
@@ -76,14 +104,14 @@ class GradeSettings {
  * Steadying the picture comes first, in the same pass, so it's only ever resampled once.
  * Then the order is less exposure, warmth, highlights and shadows, LUT, LUT strength, more exposure, contrast, saturation,
  * single colours, the glow, and the vignette.
- * Film bars go on top of all that.
+ * Film bars go on top of all that, then the border around what's between them, and the title.
  */
 class GradeEffect(private val settings: GradeSettings) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram =
-        GradeShaderProgram(settings, useHdr)
+        GradeShaderProgram(settings, useHdr) { context.resources.getFont(it.file) }
 }
 
-class GradeShaderProgram(private val settings: GradeSettings, private val hdr: Boolean) :
+class GradeShaderProgram(private val settings: GradeSettings, private val hdr: Boolean, fontOf: (TitleFont) -> Typeface = { Typeface.DEFAULT }) :
     BaseGlShaderProgram(/* useHighPrecisionColorComponents= */ hdr, /* texturePoolCapacity= */ 1) {
 
     private class Program(val id: Int) {
@@ -101,6 +129,9 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
     private var rowSpace = 0
     private var rowData: ByteBuffer = ByteBuffer.allocateDirect(0)
     private val glow = Glow(::link)
+    private val lettering = Lettering(fontOf)
+    private val borderOverlay = Overlay(GLES30.GL_TEXTURE5)
+    private val titleOverlay = Overlay(GLES30.GL_TEXTURE6)
 
     init { program(null) }
 
@@ -151,6 +182,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         // The light that glows comes from the finished picture, so it's this same program once more, at half the size.
         GLES30.glUniform1f(program.at("uSplit"), 0f)
         GLES30.glUniform1f(program.at("uCut"), 0f)
+        GLES30.glUniform3f(program.at("uFit"), 0f, 0f, 0f)
         GLES30.glUniform1f(program.at("uGlow"), 0f)
         GLES30.glUniform1i(program.at("uHalo"), Glow.UNIT - GLES30.GL_TEXTURE0)
         if (adjust.glow > 0f) {
@@ -166,16 +198,85 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             check("glow")
         }
 
-        GLES30.glUniform1f(program.at("uSplit"), settings.split)
         val bars = settings.bars
         val cut = bars.cut(width, height)
         GLES30.glUniform1f(program.at("uCut"), if (crops(bars)) cut else 0f)
         // White is far too bright in HDR.
         val style = if (bypass && bars.style == BarStyle.White) BarStyle.Black else bars.style
         GLES30.glUniform2f(program.at("uBars"), if (crops(bars)) 0f else cut, style.ordinal.toFloat())
+        around(program, bars, cut, presentationTimeUs + settings.startUs)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         check("draw")
         settings.drawn++
+    }
+
+    /** The border and the title. They go around and on the part between the film bars, which cover [cut] of the height. */
+    private fun around(program: Program, bars: BarMove, cut: Float, timeUs: Long) {
+        // The border is drawn once, for where the bars end up, and stretches along while they're moving.
+        val wide = width.toFloat()
+        val tall = (bars.to?.rows(width, height) ?: height).toFloat()
+        // The preview is never shown bigger than this. An export gets every pixel.
+        val scale = if (settings.strict) 1f else min(1f, PREVIEW / maxOf(wide, tall))
+        val border = settings.border
+
+        // Bars that show the picture through them need all of it.
+        val covered = bars.to == null && bars.from == null || bars.style != BarStyle.Soft && bars.style != BarStyle.Glass
+        fun inFrame(e: Edges) = Edges(e.left, cut / 2 + e.top * (1 - cut), e.right, cut / 2 + e.bottom * (1 - cut))
+        val space = inFrame(border.picture(wide, tall))
+        val fit = if (covered && space.width < 1f) Fit.into(space) else Fit(1f, 0.5f, 0.5f)
+        fun x(at: Float) = 0.5f + (at - fit.x) / fit.size
+        fun y(at: Float) = 0.5f + (at - fit.y) / fit.size // both of them from the top, and the GPU counts from the bottom
+        GLES30.glUniform3f(program.at("uFit"), 1f / fit.size - 1f, (0.5f - fit.x) / fit.size, (fit.y - 0.5f) / fit.size)
+        // A shrunken picture goes past its own edges under the border, so all or nothing has to go further than that.
+        val split = settings.split
+        GLES30.glUniform1f(program.at("uSplit"), if (split <= 0f) -9f else if (split >= 1f) 9f else x(split))
+        GLES30.glUniform4f(program.at("uHidden"), x((space.left + space.right) / 2) - 0.5f, 0.5f - y((space.top + space.bottom) / 2),
+            1f - space.width / fit.size, 1f - space.height / fit.size)
+        GLES30.glUniform1f(program.at("uPaper"), if (hdr) settings.paper else 0f)
+
+        val inside = border.inside(wide, tall)
+        val drawn = border.drawn
+        GLES30.glUniform1i(program.at("uBorder"), 5)
+        if (drawn.on) {
+            val w = (wide * scale).roundToInt()
+            val h = (tall * scale).roundToInt()
+            borderOverlay.show(listOf(drawn, w, h)) { lettering.border(drawn, w, h) }
+            // Slides in from outside: the drawing gets bigger until its inside is as big as the inside should be now.
+            val own = drawn.inside(wide, tall).over(wide, tall)
+            val growX = inside.width / own.width
+            val growY = inside.height / own.height
+            val left = inside.left - own.left * growX
+            val top = inside.top - own.top * growY
+            place(program, "uBorderAt", inFrame(Edges(left, top, left + growX, top + growY)))
+        }
+        // On its way in or out it also fades, or its inner line would be left at the edge.
+        val going = if (border.to.on && border.from.on) 1f else if (border.to.on) border.part else 1f - border.part
+        GLES30.glUniform1f(program.at("uBorderOn"), if (drawn.on) min(1f, going * 4f) else 0f)
+
+        val title = settings.title
+        val on = if (!title.on) 0f else if (settings.holdTitle) 1f else settings.kept.let { title.shown(timeUs, it.first, it.last) }
+        GLES30.glUniform1i(program.at("uTitle"), 6)
+        GLES30.glUniform1f(program.at("uTitleOn"), on)
+        if (on > 0f) {
+            val space2 = border.to.inside(wide, tall)
+            val short = min(width, height)
+            val margin = short * 0.045f
+            val most = listOf(space2.width - margin * 2, space2.height - margin * 2).map { it.coerceAtLeast(1f) * scale }
+            titleOverlay.show(listOf(title.text, title.font, title.size, short * scale, most)) { lettering.title(title, short * scale, most[0], most[1]) }
+            val w = titleOverlay.width / scale / wide
+            val h = titleOverlay.height / scale / tall
+            val left = (inside.left + inside.right - w) / 2
+            val top = inside.top + margin / tall + (inside.height - margin / tall * 2 - h) * settings.titleAt
+            place(program, "uTitleAt", inFrame(Edges(left, top, left + w, top + h)), snap = true)
+        }
+        check("border and title")
+    }
+
+    /** Tells the shader where a drawing goes. [snap] puts it on whole pixels, which keeps small letters sharp. */
+    private fun place(program: Program, name: String, at: Edges, snap: Boolean = false) {
+        val left = if (snap) (at.left * width).roundToInt() / width.toFloat() else at.left
+        val bottom = (1f - at.bottom).let { if (snap) (it * height).roundToInt() / height.toFloat() else it }
+        GLES30.glUniform4f(program.at(name), left, bottom, 1f / at.width, 1f / at.height)
     }
 
     /** Points the shader at a LUT. */
@@ -273,6 +374,8 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
     override fun release() {
         super.release()
         glow.release()
+        borderOverlay.release()
+        titleOverlay.release()
         programs.values.forEach { GLES30.glDeleteProgram(it.id) }
         for (texture in lutTextures.map { it.id } + rowTexture) if (texture != 0) GLES30.glDeleteTextures(1, intArrayOf(texture), 0)
     }
@@ -310,12 +413,19 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         /** One triangle big enough to cover the whole frame. A cropped one only shows the middle of the picture. */
         const val VERTEX = """#version 300 es
             uniform highp float uCut; // how much of the height is gone
-            out highp vec2 vPosition;
+            uniform highp vec3 uFit; // how much smaller the picture is, to fit inside a border, and how far it moves
+            out highp vec2 vPosition; // in the picture
+            out highp vec2 vFrame; // in the frame that's drawn
             void main() {
                 vPosition = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
                 gl_Position = vec4(vPosition * 2.0 - 1.0, 0.0, 1.0);
                 vPosition.y = 0.5 + (vPosition.y - 0.5) * (1.0 - uCut);
+                vFrame = vPosition;
+                vPosition += (vPosition - 0.5) * uFit.x + uFit.yz;
             }"""
+
+        /** The long side of a border in the preview, which is what fills the phone's screen. */
+        const val PREVIEW = 2560f
 
         /** Enough for the long side of an 8K frame, for cameras that read frames sideways. */
         const val MAX_ROWS = 8192
@@ -345,9 +455,17 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             uniform float uGlow; // 0 is off
             uniform highp sampler2D uHalo; // that light, blurred
             uniform float uVignette; // 0 is off, 1 is a round view
-            uniform highp float uCut; // the same one as in VERTEX
             uniform vec2 uBars; // how much of the height the film bars cover, and their style
+            uniform highp vec4 uHidden; // how far the middle of what you see is from the middle of the picture, and how much you don't see
+            uniform highp sampler2D uBorder;
+            uniform highp vec4 uBorderAt; // its bottom left corner, and how many of it fit in the frame
+            uniform float uBorderOn; // 0 is off
+            uniform highp sampler2D uTitle;
+            uniform highp vec4 uTitleAt;
+            uniform float uTitleOn;
+            uniform highp float uPaper; // how much light white gives in HDR, or 0 for a normal video
             in vec2 vPosition;
+            in vec2 vFrame;
             out vec4 outColor;
             """
 
@@ -535,10 +653,10 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             // Dark corners, like an old lens. The first half of the slider gets darker in the shape of the frame, and the
             // second half closes in to a circle with nothing around it, like looking through the eye of a bird.
             vec3 vignette(vec3 c, float amount) {
-                // Only the part between the film bars counts, so the corners stay in sight.
-                float tall = max(1.0 - uCut - uBars.x, 0.01);
-                vec2 at = (vPosition - 0.5) * 2.0 / vec2(1.0, tall);
-                vec2 size = vec2(textureSize(uFrame, 0)) * vec2(1.0, tall);
+                // Only the part inside the film bars and the border counts, so the corners stay in sight.
+                vec2 seen = max(1.0 - uHidden.zw, 0.01);
+                vec2 at = (vPosition - 0.5 - uHidden.xy) * 2.0 / seen;
+                vec2 size = vec2(textureSize(uFrame, 0)) * seen;
                 float circle = smoothstep(0.5, 1.0, amount);
                 float far = length(at * mix(vec2(1.0), size / min(size.x, size.y), circle));
                 float keep = 1.0 - min(amount * 1.35, 1.0) * smoothstep(mix(0.55, 0.7, circle), mix(1.7, 1.02, circle), far);
@@ -551,12 +669,21 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             vec3 filmBars(vec3 c) {
                 float bar = uBars.x * 0.5;
                 // How far into a bar this is. Below zero is the picture.
-                float into = abs(vPosition.y - 0.5) - (0.5 - bar);
+                float into = abs(vFrame.y - 0.5) - (0.5 - bar);
                 float on = clamp(into * float(textureSize(uFrame, 0).y) + 0.5, 0.0, 1.0);
                 if (uBars.y == 2.0) return mix(c, vec3(1.0), on);
                 if (uBars.y == 3.0) return c * (1.0 - smoothstep(-0.6 * bar, 0.6 * bar, into));
                 if (uBars.y == 4.0) return c * (1.0 - 0.75 * on);
                 return c * (1.0 - on);
+            }
+
+            // Lays a drawing over the picture. Its colours already count how see-through it is.
+            vec3 lay(vec3 c, sampler2D drawing, vec4 at, float on) {
+                vec2 p = (vFrame - at.xy) * at.zw;
+                if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0) return c;
+                vec4 top = texture(drawing, vec2(p.x, 1.0 - p.y));
+                if (uPaper > 0.0) top.rgb = pow(top.rgb / max(top.a, 1e-3), vec3(2.2)) * uPaper * top.a;
+                return c * (1.0 - top.a * on) + top.rgb * on;
             }
 
             void main() {
@@ -579,6 +706,8 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                     if (uVignette > 0.0) color = vignette(color, uVignette);
                 }
                 if (uBars.x > 0.0) color = filmBars(color); // on the "before" side too
+                if (uBorderOn > 0.0) color = lay(color, uBorder, uBorderAt, uBorderOn);
+                if (uTitleOn > 0.0) color = lay(color, uTitle, uTitleAt, uTitleOn);
                 outColor = vec4(color, frame.a);
             }"""
     }

@@ -31,6 +31,10 @@ import com.skygrade.app.grade.Adjustments
 import com.skygrade.app.grade.BarMove
 import com.skygrade.app.grade.BarSize
 import com.skygrade.app.grade.BarStyle
+import com.skygrade.app.grade.Border
+import com.skygrade.app.grade.BorderMove
+import com.skygrade.app.grade.BorderSize
+import com.skygrade.app.grade.BorderStyle
 import com.skygrade.app.grade.ClipExporter
 import com.skygrade.app.grade.ClipFacts
 import com.skygrade.app.grade.ColourMix
@@ -48,6 +52,11 @@ import com.skygrade.app.grade.LutFade
 import com.skygrade.app.grade.LutLibrary
 import com.skygrade.app.grade.LutPreviews
 import com.skygrade.app.grade.Steady
+import com.skygrade.app.grade.Title
+import com.skygrade.app.grade.TitleFont
+import com.skygrade.app.grade.TitlePlace
+import com.skygrade.app.grade.TitleSize
+import com.skygrade.app.grade.TitleTime
 import com.skygrade.app.grade.Tool
 import com.skygrade.app.grade.Trim
 import com.skygrade.app.grade.bytes
@@ -71,6 +80,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -173,6 +183,17 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     val bars = _bars.asStateFlow()
     private var barsJob: Job? = null
 
+    private val _border = MutableStateFlow(
+        saved.get<IntArray>(KEY_BORDER)?.let { Border(BorderStyle.entries[it[0]], BorderSize.entries[it[1]], saved[KEY_BORDER_TEXT] ?: "") } ?: Border())
+    val border = _border.asStateFlow()
+    private var borderJob: Job? = null
+
+    private val _title = MutableStateFlow(saved.get<IntArray>(KEY_TITLE)?.let {
+        Title(saved[KEY_TITLE_TEXT] ?: "", TitleFont.entries[it[0]], TitleSize.entries[it[1]], TitlePlace.entries[it[2]], TitleTime.entries[it[3]])
+    } ?: Title())
+    val title = _title.asStateFlow()
+    private var titleJob: Job? = null
+
     /** The part of the clip to keep, or null for all of it. */
     private val _trim = MutableStateFlow(saved.get<LongArray>(KEY_TRIM)?.let { Trim(it[0], it[1]) })
     val trim = _trim.asStateFlow()
@@ -245,7 +266,13 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         grade.split = _split.value
         grade.adjustments = _adjust.value
         grade.bars = BarMove(_bars.value)
+        grade.border = BorderMove(_border.value)
+        grade.title = _title.value
+        grade.titleAt = _title.value.place.at
         grade.film = film
+        viewModelScope.launch {
+            combine(_state, _trim) { state, trim -> (trim?.start ?: 0) * 1000..(trim?.end ?: state.durationMs) * 1000 }.collect { grade.kept = it }
+        }
         loadLuts(saved[KEY_LUT])
         saved.get<Uri>(KEY_URI)?.let { open(it, saved[KEY_POSITION] ?: 0L, play = false) }
         _picked.value?.let { pick(it.uri) }
@@ -310,6 +337,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         settle()
         switchTo(film)
         changeTrim(null)
+        // The words were about the last clip. How they look can stay.
+        setTitle(_title.value.copy(text = ""))
         open(uri, 0L, play = true)
         if (Motion.scale(getApplication()) > 0) posterJob = viewModelScope.launch {
             // The gallery already made this one, so the player never has to wait for it.
@@ -570,6 +599,9 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         it.lut = grade.lut // without any fade
         it.adjustments = grade.adjustments
         it.bars = grade.bars
+        it.border = grade.border
+        it.title = grade.title
+        it.titleAt = grade.titleAt
         it.crop = true
         it.bypass = grade.bypass
         it.film = grade.film
@@ -857,6 +889,10 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         grade.lut = grade.fade.to
         barsJob?.cancel()
         grade.bars = BarMove(_bars.value)
+        borderJob?.cancel()
+        grade.border = BorderMove(_border.value)
+        titleJob?.cancel()
+        grade.titleAt = _title.value.place.at
         if (sweepJob?.isActive == true) {
             sweepJob?.cancel()
             showSplit(sweepHome)
@@ -922,6 +958,67 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             animateVideo(Motion.LONG) { grade.bars = BarMove(style, to, from, it) }
             grade.bars = BarMove(new)
         }
+    }
+
+    /** A border slides in from outside, and the picture shrinks to make room for it. */
+    fun setBorder(new: Border) {
+        val old = _border.value
+        if (new == old) return
+        _border.value = new
+        saved[KEY_BORDER] = intArrayOf(new.style.ordinal, new.size.ordinal)
+        saved[KEY_BORDER_TEXT] = new.text
+        borderJob?.cancel()
+        val same = new.style == old.style && new.size == old.size
+        if (same || !canAnimateVideo()) {
+            grade.border = BorderMove(new)
+            redraw()
+            return
+        }
+        val now = grade.border
+        val from = if (now.part >= 0.5f) now.to else now.from
+        suspend fun slide(from: Border, to: Border) = animateVideo(Motion.LONG) { grade.border = BorderMove(to, from, it, drawn = if (to.on) to else from) }
+        borderJob = viewModelScope.launch {
+            // A border that's drawn on the picture can't cover its edges while it grows back.
+            if (from.style.fit && new.on && !new.style.fit) {
+                slide(from, Border())
+                slide(Border(), new)
+            } else slide(from, new)
+            grade.border = BorderMove(new)
+        }
+    }
+
+    fun setTitle(new: Title) {
+        val old = _title.value
+        if (new == old) return
+        _title.value = new
+        saved[KEY_TITLE] = intArrayOf(new.font.ordinal, new.size.ordinal, new.place.ordinal, new.time.ordinal)
+        saved[KEY_TITLE_TEXT] = new.text
+        grade.title = new
+        if (new.place != old.place) {
+            titleJob?.cancel()
+            val from = grade.titleAt
+            if (new.on && canAnimateVideo()) {
+                titleJob = viewModelScope.launch { animateVideo(Motion.MEDIUM) { grade.titleAt = from + (new.place.at - from) * it } }
+                return
+            }
+            grade.titleAt = new.place.at
+        }
+        redraw()
+    }
+
+    /** While you're working on a title you always see it, except when the clip plays. */
+    fun editTitle(editing: Boolean) {
+        editingTitle = editing
+        holdTitle()
+    }
+
+    private var editingTitle = false
+
+    private fun holdTitle() {
+        val hold = editingTitle && !player.isPlaying
+        if (grade.holdTitle == hold) return
+        grade.holdTitle = hold
+        if (_title.value.on) redraw()
     }
 
     fun setMix(hue: Hue, part: HuePart, value: Float) {
@@ -993,6 +1090,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
             pictureMissing = width > 0 && height > 0
             showPicture()
         }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) = holdTitle()
 
         /** Other apps' sound and unplugged headphones pause the clip too. */
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -1089,6 +1188,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                 videoFormat = format
                 formatSupported = chosen.isTrackSupported(i)
                 grade.bypass = grade.isHdr(format.colorInfo)
+                grade.setPaper(format.colorInfo)
                 grade.turn = format.rotationDegrees
                 // With GPU effects on, Media3 doesn't report the video size, so take the shape from the track.
                 _state.update { it.copy(details = format.summary(), aspect = format.displayAspect() ?: it.aspect,
@@ -1135,6 +1235,10 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         const val KEY_MIX = "mix"
         const val KEY_TRIM = "trim"
         const val KEY_BARS = "bars"
+        const val KEY_BORDER = "border"
+        const val KEY_BORDER_TEXT = "border text"
+        const val KEY_TITLE = "title"
+        const val KEY_TITLE_TEXT = "title text"
         const val MIN_TRIM_MS = 500L
     }
 }

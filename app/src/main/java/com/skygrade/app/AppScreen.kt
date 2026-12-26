@@ -188,6 +188,8 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
     val adjust by vm.adjust.collectAsStateWithLifecycle()
     val trim by vm.trim.collectAsStateWithLifecycle()
     val bars by vm.bars.collectAsStateWithLifecycle()
+    val border by vm.border.collectAsStateWithLifecycle()
+    val title by vm.title.collectAsStateWithLifecycle()
     val export by vm.export.collectAsStateWithLifecycle()
     // LUT files have no type Android knows, so the picker has to show every file.
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), vm::importLuts)
@@ -209,7 +211,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
     var bottomBar by remember(landscape) { mutableIntStateOf(0) }
 
     // In landscape the controls sit on top of the picture, so get them out of the way.
-    LaunchedEffect(controls, state.playing, busy, landscape, luts.active, adjust, bars, stab.settings, stab.on) {
+    LaunchedEffect(controls, state.playing, busy, landscape, luts.active, adjust, bars, border, title, stab.settings, stab.on) {
         if (landscape && controls && state.playing && !busy) {
             delay(3000)
             controls = false
@@ -267,6 +269,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
                 AdjustBar(
                     stabBar.takeIf { state.film.gyro }, stab.on, lutBar.takeIf { hasLuts && !state.hdr },
                     state.film.tools, adjust, luts.active != null, state.hdr, landscape, trim, state.durationMs, bars, vm::setBars,
+                    border, vm::setBorder, title, vm::setTitle, vm::editTitle,
                     vm::setAdjust, vm::setMix, vm::trimTo, vm::endScrub, vm::resetTrim,
                 ) { adjusting = it }
             }) { scrubbing = it }

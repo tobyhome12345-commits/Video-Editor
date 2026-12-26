@@ -17,6 +17,7 @@ Colour grading for drone footage and phone videos, right on the phone and fully 
 - [x] Glow, and exporting several clips in one go
 - [x] Interface laid out for a Galaxy S24 Ultra (384 × 832 dp)
 - [x] Film bars, and cropping to a film's shape
+- [x] Borders, some with words on them, and titles
 - [x] D-Log drone footage, S24 Ultra Log or normal video, each with its own tools
 
 ## Starter LUT
@@ -39,9 +40,11 @@ Glow is in `grade/Glow.kt`. The grade is drawn once more at half the size, but o
 
 ## Exporting several clips
 
-The button next to Export takes the open clip and any others you add, and gives them all the same LUT, sliders and film bars (`BatchUi.kt`, and `startBatch` in `PlayerViewModel.kt`). They go one after the other through the same `ClipExporter` as a single export. With stabilising on, each clip uses its own gyro data. A clip that can't be done is skipped, and the app says why.
+The button next to Export takes the open clip and any others you add, and gives them all the same LUT, sliders, film bars, border and title (`BatchUi.kt`, and `startBatch` in `PlayerViewModel.kt`). They go one after the other through the same `ClipExporter` as a single export. With stabilising on, each clip uses its own gyro data. A clip that can't be done is skipped, and the app says why.
 
 All three have film bars (`grade/FilmBars.kt`), which the same shader draws on top. The Crop style really makes the saved video wider, in whole blocks of 8 pixels, and the preview shows it with black bars. Clips that are taller than wide get bars as if they were 16:9.
+
+Borders (`grade/Border.kt`) and titles (`grade/Title.kt`) go around and on whatever the film bars leave, so the three always fit together. `grade/Lettering.kt` draws them as see-through pictures, once and not for every frame, and the same shader lays them over the video. A border that covers the edges makes the picture shrink a little to fit inside. The fonts are Jost, Cinzel, Bebas Neue and Caveat, cut down to Latin letters. Anything else, like emoji, comes from the phone's own fonts.
 
 You can add your own LUTs next to the built-in ones. The two kinds of log each keep their own.
 

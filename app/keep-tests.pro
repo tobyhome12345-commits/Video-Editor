@@ -267,3 +267,10 @@
 -keep class kotlin.collections.CollectionsKt__CollectionsKt {
   kotlin.ranges.IntRange getIndices(java.util.Collection);
 }
+-keep class kotlin.NoWhenBranchMatchedException {
+  <init>();
+}
+-keep class kotlin.comparisons.ComparisonsKt
+-keep class kotlin.comparisons.ComparisonsKt___ComparisonsJvmKt {
+  float maxOf(float, float[]);
+}

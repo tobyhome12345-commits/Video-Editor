@@ -80,6 +80,8 @@ class ClipExporter(private val context: Context) {
             val path = withContext(Dispatchers.IO) { pathOf(target) }
             look.strict = true
             look.startUs = (trim?.start ?: 0) * 1000
+            look.kept = look.startUs..look.startUs + length * 1000
+            look.setPaper(format.colorInfo)
             val tenBitLevel = withContext(Dispatchers.IO) { tenBitLevel(format, look) }
             val result = try {
                 transform(source, trim, look, bitrate, tenBitLevel, path, onProgress)

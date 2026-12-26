@@ -30,6 +30,7 @@ private val credits = listOf(
     Credit("telemetry-parser", "Reads the gyro data in your clips. © Adrian Eddy, MIT or Apache 2.0.", "https://github.com/AdrianEddy/telemetry-parser"),
     Credit("Gyroflow lens profiles", "Made by the Gyroflow community.", "https://github.com/gyroflow/lens_profiles"),
     Credit("AndroidX Media3 and Jetpack Compose", "Playing, saving and showing things. © The Android Open Source Project, Apache 2.0.", "https://github.com/androidx/media"),
+    Credit("Jost, Cinzel, Bebas Neue and Caveat", "The lettering in titles. © their authors, SIL Open Font License 1.1.", "https://fonts.google.com"),
     Credit("Kotlin", "© JetBrains and the Kotlin contributors, Apache 2.0.", "https://github.com/JetBrains/kotlin"),
 )
 
@@ -43,7 +44,7 @@ fun CreditsScreen(onBack: () -> Unit) {
     LaunchedEffect(showLicences) {
         // Split into paragraphs, because it's far too long to lay out in one go.
         if (showLicences && licences == null) licences = withContext(Dispatchers.IO) {
-            listOf("LICENSE", "licences.txt").flatMap { context.assets.open(it).bufferedReader().readText().split(Regex("\n\\s*\n")) }.filter { it.isNotBlank() }
+            listOf("LICENSE", "licences-fonts.txt", "licences.txt").flatMap { context.assets.open(it).bufferedReader().readText().split(Regex("\n\\s*\n")) }.filter { it.isNotBlank() }
         }
     }
     fun open(link: String) { runCatching { links.openUri(link) } }
