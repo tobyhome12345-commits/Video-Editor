@@ -251,6 +251,13 @@ class ExportTest : DeviceTest() {
         assertTrue("the cropped picture is off by $error of 255", error < 6.0)
     }
 
+    /** With real key presses, because the keyboard has to be ready as soon as the sheet with [something] on it opens. */
+    private fun type(something: String, words: String) {
+        find(By.text(something))
+        Thread.sleep(2500)
+        device.executeShellCommand("input text $words")
+    }
+
     @Test fun bordersAndTitles_areTheSameInTheSavedVideo() {
         val source = addToGallery("gopro_hero6.mp4")
         openAndWait(source)
@@ -260,13 +267,18 @@ class ExportTest : DeviceTest() {
         find(By.text("Border")).click()
         find(By.desc("Photo print")).click()
         find(By.text("Add words")).click()
-        find(By.desc("Words on the border")).text = "best day ever!"
+        type("Words on the border", "best%sday%sever")
+        waitUntil("typed") { vm { it.border.value.text } == "best day ever" }
+        shot("39_writing_on_a_border")
         find(By.text("Done")).click()
-        waitUntil("words on the border") { vm { it.border.value } == Border(BorderStyle.Print, text = "best day ever!") }
+        waitUntil("words on the border") { vm { it.border.value } == Border(BorderStyle.Print, text = "best day ever") }
         waitUntil("the sheet is gone") { !device.hasObject(By.text("Done")) }
         find(By.text("Title")).click()
         find(By.text("Add a title")).click()
-        find(By.desc("Title")).text = "Belfast\nfrom above"
+        type("Classic", "Belfast")
+        device.pressEnter()
+        device.executeShellCommand("input text from%sabove")
+        waitUntil("typed") { vm { it.title.value.text } == "Belfast\nfrom above" }
         find(By.text("Classic")).click()
         shot("39_writing_a_title")
         find(By.text("Done")).click()

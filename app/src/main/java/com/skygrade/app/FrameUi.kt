@@ -207,7 +207,7 @@ private fun WordsSheet(
                 typed = if (kept == new.text) new else TextFieldValue(kept, TextRange(kept.length))
                 if (changed) onText(kept)
             },
-            Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = heading },
+            Modifier.fillMaxWidth().focusRequester(focus),
             textStyle = TextStyle(color = Color.White, fontSize = 20.sp, lineHeight = 26.sp, fontFamily = font?.family),
             placeholder = { Text(hint, color = Quiet, fontSize = 16.sp) },
             supportingText = if (lines > 1) ({ Text("The first line is big. Lines under it are small.", color = Mist, fontSize = 12.sp) }) else null,

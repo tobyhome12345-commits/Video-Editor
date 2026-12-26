@@ -51,6 +51,8 @@ class GyroTest : DeviceTest() {
         find(By.text("Gyroflow"))
         shot("23_credits")
         find(By.text("Show all licences")).click()
+        // They start under the list of credits.
+        device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4, device.displayWidth / 2, device.displayHeight / 4, 30)
         find(By.textContains("GNU GENERAL PUBLIC LICENSE"))
     }
 
