@@ -1234,8 +1234,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         const val KEY_ADJUST = "adjust"
         const val KEY_MIX = "mix"
         const val KEY_TRIM = "trim"
-        const val KEY_BARS = "bars"
-        const val KEY_BORDER = "border"
+        const val KEY_BARS = "bars 2" // the first one had a style more
+        const val KEY_BORDER = "border 2"
         const val KEY_BORDER_TEXT = "border text"
         const val KEY_TITLE = "title"
         const val KEY_TITLE_TEXT = "title text"

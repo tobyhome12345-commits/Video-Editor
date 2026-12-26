@@ -24,7 +24,6 @@ enum class BorderStyle(val label: String, val fit: Boolean, val hint: String? = 
     Off("No border", false),
     Line("Fine line", false),
     White("White", true),
-    Black("Black", true),
     Round("Rounded", true),
     Caption("Line with words", false, "Something short, like a place"),
     Gallery("Gallery", true, "The name of your picture"),
@@ -50,7 +49,7 @@ data class Border(val style: BorderStyle = BorderStyle.Off, val size: BorderSize
         fun inset(sides: Float, top: Float = sides, bottom: Float = top) = Edges(sides * t, top * t, width - sides * t, height - bottom * t)
         return when (style) {
             BorderStyle.Off -> inset(0f)
-            BorderStyle.Line, BorderStyle.White, BorderStyle.Black, BorderStyle.Round, BorderStyle.Caption, BorderStyle.Finder -> inset(1f)
+            BorderStyle.Line, BorderStyle.White, BorderStyle.Round, BorderStyle.Caption, BorderStyle.Finder -> inset(1f)
             BorderStyle.Gallery -> inset(1.2f, 1.2f, 2.8f)
             BorderStyle.Print -> inset(1f, 1f, 3.2f)
             BorderStyle.Strip -> inset(0.5f, 1.9f)

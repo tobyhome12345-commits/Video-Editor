@@ -243,7 +243,6 @@ private fun DrawScope.little(style: BorderStyle) {
         }
         BorderStyle.Line -> drawRect(Color.White, inset.topLeft, inset.size, style = thin)
         BorderStyle.White -> mat(Color.White, inset)
-        BorderStyle.Black -> { mat(Color.Black, inset); drawRoundRect(soft, cornerRadius = round, style = Stroke(1.dp.toPx())) }
         BorderStyle.Round -> { mat(Color.Black, inset, 4.dp.toPx()); drawRoundRect(soft, cornerRadius = round, style = Stroke(1.dp.toPx())) }
         BorderStyle.Caption -> {
             drawPath(Path().apply {

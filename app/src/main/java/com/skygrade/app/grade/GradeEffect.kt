@@ -201,9 +201,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         val bars = settings.bars
         val cut = bars.cut(width, height)
         GLES30.glUniform1f(program.at("uCut"), if (crops(bars)) cut else 0f)
-        // White is far too bright in HDR.
-        val style = if (bypass && bars.style == BarStyle.White) BarStyle.Black else bars.style
-        GLES30.glUniform2f(program.at("uBars"), if (crops(bars)) 0f else cut, style.ordinal.toFloat())
+        GLES30.glUniform2f(program.at("uBars"), if (crops(bars)) 0f else cut, bars.style.ordinal.toFloat())
         around(program, bars, cut, presentationTimeUs + settings.startUs)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         check("draw")
@@ -665,13 +663,13 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                 return clamp(c * keep + noise / 255.0 * min(8.0 * keep * (1.0 - keep), 1.0), 0.0, 1.0);
             }
 
-            // 1 black, 2 white, 3 soft, 4 glass, 5 a crop that's only shown.
+            // 1 a crop that's only shown, 2 white, 3 soft, 4 glass.
             vec3 filmBars(vec3 c) {
                 float bar = uBars.x * 0.5;
                 // How far into a bar this is. Below zero is the picture.
                 float into = abs(vFrame.y - 0.5) - (0.5 - bar);
                 float on = clamp(into * float(textureSize(uFrame, 0).y) + 0.5, 0.0, 1.0);
-                if (uBars.y == 2.0) return mix(c, vec3(1.0), on);
+                if (uBars.y == 2.0) return mix(c, vec3(uPaper > 0.0 ? uPaper : 1.0), on);
                 if (uBars.y == 3.0) return c * (1.0 - smoothstep(-0.6 * bar, 0.6 * bar, into));
                 if (uBars.y == 4.0) return c * (1.0 - 0.75 * on);
                 return c * (1.0 - on);

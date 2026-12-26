@@ -17,14 +17,14 @@ class FilmBarsTest {
         assertTrue(FilmBars(BarStyle.Crop, BarSize.Cinema).crops(16f / 9))
         assertTrue(FilmBars(BarStyle.Crop, BarSize.Slim).crops(9f / 16))
         assertFalse(FilmBars(BarStyle.Crop, BarSize.Slim).crops(2f))
-        assertFalse(FilmBars(BarStyle.Black, BarSize.Cinema).crops(16f / 9))
+        assertFalse(FilmBars(BarStyle.White, BarSize.Cinema).crops(16f / 9))
     }
 
     @Test fun barsMoveBetweenSizes() {
         assertEquals(0f, BarMove(FilmBars()).cut(1920, 1080), 0f)
-        val whole = BarMove(FilmBars(BarStyle.Black, BarSize.Cinema)).cut(1920, 1080)
+        val whole = BarMove(FilmBars(BarStyle.White, BarSize.Cinema)).cut(1920, 1080)
         assertEquals(280f / 1080, whole, 1e-6f)
-        assertEquals(whole / 2, BarMove(BarStyle.Black, BarSize.Cinema, null, 0.5f).cut(1920, 1080), 1e-6f)
-        assertEquals(whole / 2, BarMove(BarStyle.Black, null, BarSize.Cinema, 0.5f).cut(1920, 1080), 1e-6f)
+        assertEquals(whole / 2, BarMove(BarStyle.White, BarSize.Cinema, null, 0.5f).cut(1920, 1080), 1e-6f)
+        assertEquals(whole / 2, BarMove(BarStyle.White, null, BarSize.Cinema, 0.5f).cut(1920, 1080), 1e-6f)
     }
 }

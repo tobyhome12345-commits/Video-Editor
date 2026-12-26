@@ -212,7 +212,7 @@ class ExportTest : DeviceTest() {
         // Only the top 8% of what picture() sees is a bar, on both sides of the before/after line.
         fun bar() = picture().let { p -> listOf(0.25f, 0.75f).map { colour(p.getPixel((p.width * it).toInt(), p.height * 3 / 100))[1] } }
         find(By.text("Cinema")).click()
-        waitUntil("a size turns the bars on") { vm { it.bars.value } == FilmBars(BarStyle.Black, BarSize.Cinema) }
+        waitUntil("a size turns the bars on") { vm { it.bars.value } == FilmBars(BarStyle.Crop, BarSize.Cinema) }
         for (style in BarStyle.entries) if (style != BarStyle.Off) {
             find(By.text(style.label)).click()
             waitForPicture("$style bars") { if (style == BarStyle.White) bar().min() > 0.95f else bar().max() < 0.2f }
@@ -221,11 +221,11 @@ class ExportTest : DeviceTest() {
             if (style != BarStyle.Soft) assertTrue("$style changed the picture", difference(original, picture(), 0.02f, 0.98f) < 1.5)
         }
         find(By.text("Ultra")).click()
-        waitUntil("Ultra") { vm { it.bars.value } == FilmBars(BarStyle.Crop, BarSize.Ultra) }
+        waitUntil("Ultra") { vm { it.bars.value } == FilmBars(BarStyle.Glass, BarSize.Ultra) }
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         waitUntil("landscape") { device.displayWidth > device.displayHeight }
-        find(By.text("Glass")).click()
-        waitUntil("Glass") { vm { it.bars.value.style } == BarStyle.Glass }
+        find(By.text("White")).click()
+        waitUntil("White") { vm { it.bars.value.style } == BarStyle.White }
         Thread.sleep(1500)
         shot("37_bars_landscape")
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
@@ -264,6 +264,7 @@ class ExportTest : DeviceTest() {
         val original = picture()
         openTab("Frame")
         find(By.text("Cinema")).click()
+        find(By.text("White")).click()
         find(By.text("Border")).click()
         find(By.desc("Photo print")).click()
         find(By.text("Add words")).click()

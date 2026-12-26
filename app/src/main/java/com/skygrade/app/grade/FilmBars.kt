@@ -5,7 +5,9 @@ import kotlin.math.roundToInt
 /** What film bars look like. The shader in [GradeEffect] knows each one by its place in this list. */
 enum class BarStyle(val label: String) {
     Off("Off"),
-    Black("Black"),
+
+    /** No bars: the saved video really is wider. The preview shows it with black ones, as the app is black around it. */
+    Crop("Crop"),
     White("White"),
 
     /** Black that fades into the picture. */
@@ -13,9 +15,6 @@ enum class BarStyle(val label: String) {
 
     /** Dark glass, with the picture still showing through. */
     Glass("Glass"),
-
-    /** No bars: the saved video really is wider. The preview shows it with black ones, as the app is black around it. */
-    Crop("Crop"),
 }
 
 /** How wide the picture between the bars looks, as its width divided by its height. These are the shapes that films use. */

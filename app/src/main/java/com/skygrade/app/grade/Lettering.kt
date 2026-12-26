@@ -63,7 +63,6 @@ class Lettering(private val fontOf: (TitleFont) -> Typeface) {
             BorderStyle.Off -> {}
             BorderStyle.Line -> canvas.drawRect(inside, line.lift(thin * 2))
             BorderStyle.White -> mat(Color.WHITE)
-            BorderStyle.Black -> mat(Color.BLACK)
             BorderStyle.Round -> mat(Color.BLACK, t * 1.5f)
 
             BorderStyle.Caption -> {

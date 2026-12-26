@@ -136,7 +136,7 @@ fun AdjustBar(
                 },
                     { when (it) { FramePart.Bars -> bars.on; FramePart.Border -> border.on; FramePart.Title -> title.on } }, landscape) { part ->
                     when (part) {
-                        FramePart.Bars -> BarsPicker(bars, hdr, landscape, onBars)
+                        FramePart.Bars -> BarsPicker(bars, landscape, onBars)
                         FramePart.Border -> BorderPicker(border, landscape, onBorder)
                         FramePart.Title -> TitlePicker(title, landscape, onTitle, onEditTitle)
                     }
@@ -243,16 +243,15 @@ private fun ToolPanel(landscape: Boolean, modifier: Modifier, items: List<Item>,
 
 /** How to set the bars: what they look like, and under that how wide the film is. */
 @Composable
-private fun BarsPicker(bars: FilmBars, hdr: Boolean, landscape: Boolean, onChange: (FilmBars) -> Unit) {
-    val styles = if (hdr) BarStyle.entries.filter { it != BarStyle.White } else BarStyle.entries
-    val style = if (bars.style in styles) bars.style else BarStyle.Black
+private fun BarsPicker(bars: FilmBars, landscape: Boolean, onChange: (FilmBars) -> Unit) {
+    val styles = BarStyle.entries
     val look = @Composable { modifier: Modifier ->
-        Choices("Style", styles.map { it.label }, styles.indexOf(style), modifier) { onChange(bars.copy(style = styles[it])) }
+        Choices("Style", styles.map { it.label }, bars.style.ordinal, modifier) { onChange(bars.copy(style = styles[it])) }
     }
     // Picking a size also turns the bars on.
     val size = @Composable { modifier: Modifier ->
         Choices("Size", BarSize.entries.map { it.label }, if (bars.on) bars.size.ordinal else -1, modifier) {
-            onChange(FilmBars(if (bars.on) bars.style else BarStyle.Black, BarSize.entries[it]))
+            onChange(FilmBars(if (bars.on) bars.style else BarStyle.Crop, BarSize.entries[it]))
         }
     }
     look(if (landscape) Modifier.width(52.dp * styles.size) else Modifier.fillMaxWidth())
