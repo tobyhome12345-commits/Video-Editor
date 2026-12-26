@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -24,10 +25,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.skygrade.app.gyro.GyroInfo
 import com.skygrade.app.gyro.Lens
+import com.skygrade.app.gyro.LensLook
 import com.skygrade.app.gyro.StabSettings
+import com.skygrade.app.gyro.StabStyle
 import kotlin.math.roundToInt
 
-/** One button that steadies the video, and how smooth it should be: next to it in landscape, and under it upright. */
+/** One button that steadies the video, and in what style and how smooth: next to it in landscape, and under it upright. */
 @Composable
 fun StabBar(
     gyro: GyroInfo?, stab: StabState, landscape: Boolean, onToggle: () -> Unit, onChange: (StabSettings) -> Unit,
@@ -36,6 +39,11 @@ fun StabBar(
     var why by remember { mutableStateOf(false) }
     val smoothness = @Composable { modifier: Modifier ->
         SmoothnessSlider(stab.settings.smoothness, landscape, modifier, { onChange(stab.settings.copy(smoothness = it)) }, onAdjusting)
+    }
+    val styles = @Composable { modifier: Modifier ->
+        Choices("Stabilising style", StabStyle.entries.map { it.label }, StabStyle.of(stab.settings)?.ordinal ?: -1, modifier) {
+            onChange(StabStyle.entries[it].with(stab.settings))
+        }
     }
     AnimatedContent(gyro?.found, Modifier.fillMaxSize().padding(horizontal = if (landscape) 24.dp else 20.dp), { Motion.swap() }, Alignment.Center, "gyro") { found ->
         when {
@@ -53,10 +61,16 @@ fun StabBar(
                     val waiting = stab.busy && stab.result == null
                     Chip("Stabilise", selected = stab.on, busy = waiting, onClick = onToggle, leading = { SteadyIcon(stab.on && !waiting, waiting, it) })
                     AnimatedContent(stab.on, Modifier.weight(1f), { Motion.swap() }, Alignment.CenterStart, "steady") { on ->
-                        if (on && landscape) smoothness(Modifier.fillMaxWidth())
-                        else Column(Modifier.fillMaxWidth()) {
-                            Text("Gyro data found", color = Color.White, fontSize = 14.sp, maxLines = 1)
-                            Text(if (on) "Steadying your clip" else "Smooth out the shakes", color = Mist, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (on && landscape) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                            styles(Modifier.width(336.dp))
+                            smoothness(Modifier.weight(1f))
+                        } else {
+                            val late = on && stab.result?.aligned == false && stab.settings.gyroDelayMs == 0
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(if (late) "Looks shakier?" else "Gyro data found", color = Color.White, fontSize = 14.sp, maxLines = 1)
+                                Text(if (late) "Set the gyro timing" else if (on) "Steadying your clip" else "Smooth out the shakes",
+                                    color = Mist, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                     IconButton(onAdvanced, Modifier.size(44.dp)) {
@@ -64,9 +78,8 @@ fun StabBar(
                     }
                 }
                 if (!landscape) AnimatedVisibility(stab.on) { Column {
-                    smoothness(Modifier.fillMaxWidth().padding(top = 4.dp))
-                    if (stab.result?.aligned == false && stab.settings.gyroDelayMs == 0)
-                        Text("Looks shakier? This camera needs its gyro timing set in Advanced.", color = Mist, fontSize = 12.sp, lineHeight = 16.sp)
+                    styles(Modifier.fillMaxWidth().padding(top = 4.dp))
+                    smoothness(Modifier.fillMaxWidth())
                 } }
             }
         }
@@ -121,12 +134,31 @@ private fun NoGyroDialog(problem: String?, onClose: () -> Unit) = AlertDialog(
 @Composable
 fun StabSheet(open: Boolean, stab: StabState, onChange: (StabSettings) -> Unit, onLens: () -> Unit, onClose: () -> Unit) {
     val s = stab.settings
-    Sheet(open, onClose) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
+    // Low enough to see what the sliders do to the picture.
+    Sheet(open, onClose, dimmed = false) {
+        Column(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.5f).dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
             Text("Advanced", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(8.dp))
             Switched("Keep the horizon level", "Removes the tilt in turns. Zooms in more.", s.levelHorizon) { onChange(s.copy(levelHorizon = it)) }
+            AnimatedVisibility(s.levelHorizon) {
+                Share("How level", "Less keeps some of the lean.", s.levelAmount, 1f, 1f, marked = false) { onChange(s.copy(levelAmount = it)) }
+            }
             Switched("Same zoom all the way", "Stays at one zoom, instead of changing it slowly.", s.steadyZoom) { onChange(s.copy(steadyZoom = it)) }
+            Setting("Zoom limit", "Lower keeps more of your shot, but wild moments stay shakier." + if (s.levelHorizon) " Keeping it level can go past this." else "",
+                s.zoomLimit.toFloat(), 5f..100f, 30f, "${s.zoomLimit}%", { (it / 5).roundToInt() * 5f }, fillFrom = 5f, marked = false) { onChange(s.copy(zoomLimit = it.roundToInt())) }
+            Heading("How smooth")
+            Share("Turning", "Left and right.", s.turning, 2f, 1f) { onChange(s.copy(turning = it)) }
+            Share("Tilting", "Up and down.", s.tilting, 2f, 1f) { onChange(s.copy(tilting = it)) }
+            Share("Leaning", "Into turns. Lower feels more like FPV.", s.leaning, 2f, 1f) { onChange(s.copy(leaning = it)) }
+            Share("Fast moves", "Higher stays floaty when you whip around.", s.fastMoves, 1f, 0.5f) { onChange(s.copy(fastMoves = it)) }
+            Heading("Picture")
+            Setting("Straighten", "For a clip that's a bit wonky.", s.straighten, -15f..15f, 0f, degrees(s.straighten), { (it * 2).roundToInt() / 2f }) {
+                onChange(s.copy(straighten = it))
+            }
+            Text("Lens look", Modifier.padding(top = 10.dp), color = Color.White, fontSize = 16.sp)
+            Text("Straight lines, or the curvy wide view.", Modifier.padding(bottom = 8.dp), color = Mist, fontSize = 13.sp, lineHeight = 18.sp)
+            Choices("Lens look", LensLook.entries.map { it.label }, s.lensLook.ordinal, Modifier.fillMaxWidth()) { onChange(s.copy(lensLook = LensLook.entries[it])) }
+            Spacer(Modifier.height(8.dp))
             val result = stab.result
             if (result != null && !result.lensInClip) Row(
                 Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onLens).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
@@ -138,13 +170,8 @@ fun StabSheet(open: Boolean, stab: StabState, onChange: (StabSettings) -> Unit, 
                 Text("Change", color = Amber, fontSize = 15.sp)
             }
             if (result != null && !result.aligned && !result.needsLens) {
-                Spacer(Modifier.height(8.dp))
-                Text("Gyro timing: ${s.gyroDelayMs} ms", color = Color.White, fontSize = 16.sp)
-                Text("This camera doesn't say exactly when its gyro data starts. If the picture wobbles, move this until it stops.",
-                    color = Mist, fontSize = 13.sp, lineHeight = 18.sp)
-                val delay = { ms: Float -> onChange(s.copy(gyroDelayMs = ms.roundToInt())) }
-                ValueSlider("Gyro timing", s.gyroDelayMs.toFloat(), -200f..200f, 0f, "${s.gyroDelayMs} ms", { it.roundToInt().toFloat() },
-                    rememberSmoothReset(s.gyroDelayMs.toFloat(), delay), Modifier.fillMaxWidth(), onChange = delay, onAdjusting = {})
+                Setting("Gyro timing", "This camera doesn't say exactly when its gyro data starts. If the picture wobbles, move this until it stops.",
+                    s.gyroDelayMs.toFloat(), -200f..200f, 0f, "${s.gyroDelayMs} ms", { it.roundToInt().toFloat() }) { onChange(s.copy(gyroDelayMs = it.roundToInt())) }
             }
             if (stab.on && result != null && result.shader.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
@@ -156,6 +183,38 @@ fun StabSheet(open: Boolean, stab: StabState, onChange: (StabSettings) -> Unit, 
             Spacer(Modifier.height(12.dp))
         }
     }
+}
+
+private fun degrees(value: Float) = when {
+    value == 0f -> "0\u00b0"
+    value % 1f == 0f -> "%+d\u00b0".format(value.roundToInt())
+    else -> "%+.1f\u00b0".format(value)
+}
+
+@Composable
+private fun Heading(text: String) = Text(text, Modifier.padding(top = 16.dp, bottom = 2.dp), color = Quiet, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+
+/** A [Setting] that goes from 0 to [most], shown in percent. */
+@Composable
+private fun Share(title: String, detail: String, value: Float, most: Float, default: Float, marked: Boolean = true, onChange: (Float) -> Unit) = Setting(
+    title, detail, value, 0f..most, default, "${(value * 100).roundToInt()}%", { (it * 20).roundToInt() / 20f }, if (marked) default else 0f, marked, onChange,
+)
+
+/** A slider with its name and number above it. Amber numbers are the ones that have been changed. */
+@Composable
+private fun Setting(
+    title: String, detail: String, value: Float, range: ClosedFloatingPointRange<Float>, default: Float, text: String, snap: (Float) -> Float,
+    fillFrom: Float = default, marked: Boolean = true, onChange: (Float) -> Unit,
+) = Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 16.sp)
+            Text(detail, color = Mist, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        Text(text, Modifier.padding(start = 12.dp), color = if (value != default) Amber else Color.White,
+            style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
+    }
+    ValueSlider(title, value, range, default, text, snap, rememberSmoothReset(value, onChange), Modifier.fillMaxWidth(), fillFrom, marked, onChange, {})
 }
 
 private fun Double.percent() = ((this - 1) * 100).roundToInt().coerceAtLeast(0)

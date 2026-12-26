@@ -25,10 +25,68 @@ pub struct Settings {
     pub level_horizon: bool,
     /// One zoom for the whole clip, instead of one that slowly follows how much each moment needs.
     pub steady_zoom: bool,
+    /// How much of the horizon's tilt goes away when `level_horizon` is on, from 0 to 1.
+    #[serde(default = "one")]
+    pub level_amount: f64,
+    /// How smooth each kind of movement is, next to `smoothness`. All 1 is Gyroflow's way of not telling them apart.
+    #[serde(default = "one")]
+    pub turning: f64,
+    #[serde(default = "one")]
+    pub tilting: f64,
+    #[serde(default = "one")]
+    pub leaning: f64,
+    /// How smooth it stays while the camera moves fast, from 0 to 1. Gyroflow's own setting is in the middle.
+    #[serde(default = "half")]
+    pub fast_moves: f64,
+    /// How far it may zoom in, in percent. Smooths less where that isn't enough.
+    #[serde(default = "thirty")]
+    pub zoom_limit: f64,
+    /// One of Gyroflow's `OutputProjection`s: how the picture of a wide lens is flattened. 0 keeps straight lines straight.
+    #[serde(default)]
+    pub lens_look: i32,
+    /// Turns the picture, in degrees. Above 0 is clockwise.
+    #[serde(default)]
+    pub straighten: f64,
     /// How much later the gyro's clock runs than the video's. Only for cameras that don't line them up.
     pub gyro_delay_ms: f64,
     /// A profile from [`search_lenses`], for clips that don't say what lens they were filmed with.
     pub lens: Option<String>,
+}
+
+fn half() -> f64 { 0.5 }
+fn one() -> f64 { 1.0 }
+fn thirty() -> f64 { 30.0 }
+
+impl Default for Settings {
+    /// Gyroflow's own.
+    fn default() -> Self { Self {
+        smoothness: 0.5, level_horizon: false, steady_zoom: false, level_amount: 1.0, turning: 1.0, tilting: 1.0, leaning: 1.0,
+        fast_moves: 0.5, zoom_limit: 30.0, lens_look: 0, straighten: 0.0, gyro_delay_ms: 0.0, lens: None,
+    } }
+}
+
+/// Works out the smooth camera path.
+pub fn smooth(stab: &StabilizationManager, settings: &Settings) {
+    let set = |name, value| stab.set_smoothing_param(name, value);
+    set("smoothness", settings.smoothness.clamp(0.001, 1.0));
+    let axes = [("smoothness_yaw", settings.turning), ("smoothness_pitch", settings.tilting), ("smoothness_roll", settings.leaning)];
+    for (name, share) in axes { set(name, (settings.smoothness * share).clamp(0.001, 2.0)); }
+    set("per_axis", if axes.iter().any(|x| x.1 != 1.0) { 1.0 } else { 0.0 });
+    // The seconds it smooths over in fast moves: 0.03 to 0.3, and Gyroflow's 0.1 in the middle. Much more than that and a
+    // quick turn needs so much zoom that there's no picture left.
+    set("alpha_0_1s", 0.1 * 3f64.powf(settings.fast_moves.clamp(0.0, 1.0) * 2.0 - 1.0));
+
+    // Levelling takes this turn out with the rest of the tilt, so it's told to leave it in.
+    stab.set_additional_rotation_z(settings.straighten);
+    let level = if settings.level_horizon { settings.level_amount.clamp(0.0, 1.0) * 100.0 } else { 0.0 };
+    stab.set_horizon_lock(level, settings.straighten, false, 0.0, false, 5.0, 500.0, 1.0, f64::INFINITY);
+
+    stab.set_output_projection(settings.lens_look.clamp(0, 4));
+    stab.set_adaptive_zoom(if settings.steady_zoom { -1.0 } else { 4.0 });
+    stab.set_max_zoom(100.0 + settings.zoom_limit.max(0.0), 5);
+    stab.clear_offsets();
+    if settings.gyro_delay_ms != 0.0 { stab.set_offset(0, settings.gyro_delay_ms); }
+    stab.recompute_blocking();
 }
 
 /// Gyroflow's list of lenses. Reading it takes a moment, so that's only done for clips that need it.
@@ -70,6 +128,9 @@ impl Clip {
 
     pub fn describe(&self, points: usize) -> Value { describe(&self.stab, points) }
 
+    /// For checking what comes out.
+    pub fn manager(&self) -> &StabilizationManager { &self.stab }
+
     pub fn size(&self) -> (usize, usize) { self.stab.params.read().size }
 
     /// Returns "needsLens" when the user has to pick a lens first.
@@ -81,12 +142,7 @@ impl Clip {
         if !self.lens_in_clip && let Err(answer) = self.use_listed_lens(settings.lens.as_deref()) { return answer; }
 
         stab.set_output_size(width, height);
-        stab.set_smoothing_param("smoothness", settings.smoothness.clamp(0.001, 1.0));
-        stab.set_horizon_lock(if settings.level_horizon { 100.0 } else { 0.0 }, 0.0, false, 0.0, false, 5.0, 500.0, 1.0, f64::INFINITY);
-        stab.set_adaptive_zoom(if settings.steady_zoom { -1.0 } else { 4.0 });
-        stab.clear_offsets();
-        if settings.gyro_delay_ms != 0.0 { stab.set_offset(0, settings.gyro_delay_ms); }
-        stab.recompute_blocking();
+        smooth(stab, settings);
 
         let mut params = ComputeParams::from_manager(stab);
         // Its own copy of the path, so the next change doesn't touch frames that are still drawn with this one.

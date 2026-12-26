@@ -11,7 +11,25 @@ data class StabSettings(
     val steadyZoom: Boolean = false,
     /** For cameras whose gyro clock isn't lined up with the video. Belongs to one clip, so it isn't remembered. */
     val gyroDelayMs: Int = 0,
+    /** How much of the tilt goes away with [levelHorizon] on. */
+    val levelAmount: Float = 1f,
+    /** How smooth each kind of movement is, next to [smoothness]: 0 follows the drone, 1 is the same, 2 is twice as smooth. */
+    val turning: Float = 1f,
+    val tilting: Float = 1f,
+    val leaning: Float = 1f,
+    /** How smooth it stays while the drone moves fast. */
+    val fastMoves: Float = 0.5f,
+    /** How far it may zoom in, in percent. */
+    val zoomLimit: Int = 30,
+    val lensLook: LensLook = LensLook.Straight,
+    /** Degrees clockwise. Belongs to one clip too. */
+    val straighten: Float = 0f,
 )
+
+/** How the picture of a wide lens is flattened. [id] is Gyroflow's. */
+enum class LensLook(val label: String, val id: Int) {
+    Straight("Straight", 0), Balanced("Balanced", 1), Curvy("Curvy", 2)
+}
 
 data class Lens(val id: String, val name: String, val official: Boolean)
 
@@ -37,7 +55,11 @@ class Stabiliser internal constructor(private val id: Long) {
     fun configure(settings: StabSettings, lens: String?): StabResult {
         val json = JSONObject(GyroNative.configure(id, JSONObject()
             .put("smoothness", settings.smoothness.toDouble()).put("levelHorizon", settings.levelHorizon)
-            .put("steadyZoom", settings.steadyZoom).put("gyroDelayMs", settings.gyroDelayMs).put("lens", lens ?: JSONObject.NULL)
+            .put("steadyZoom", settings.steadyZoom).put("gyroDelayMs", settings.gyroDelayMs)
+            .put("levelAmount", settings.levelAmount.toDouble()).put("turning", settings.turning.toDouble())
+            .put("tilting", settings.tilting.toDouble()).put("leaning", settings.leaning.toDouble())
+            .put("fastMoves", settings.fastMoves.toDouble()).put("zoomLimit", settings.zoomLimit)
+            .put("lensLook", settings.lensLook.id).put("straighten", settings.straighten.toDouble()).put("lens", lens ?: JSONObject.NULL)
             .toString()))
         return StabResult(
             shader = json.optString("shader"),

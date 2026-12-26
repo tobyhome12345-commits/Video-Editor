@@ -18,7 +18,7 @@ fn main() {
     let clip = Clip::open(file, size, path).unwrap();
     println!("{}", clip.describe(1));
     let (w, h) = clip.size();
-    let mut settings = Settings { smoothness: 0.5, level_horizon: false, steady_zoom: false, gyro_delay_ms: 0.0, lens: args.get(3).cloned() };
+    let mut settings = Settings { lens: args.get(3).cloned(), ..Default::default() };
     let started = std::time::Instant::now();
     let mut info = clip.configure(&settings);
     println!("configured in {:?}", started.elapsed());
@@ -32,7 +32,7 @@ fn main() {
     println!("{info}");
     for steady in [false, true] { for level in [false, true] { for smoothness in [0.0, 0.5, 1.0] {
         let started = std::time::Instant::now();
-        let x = clip.configure(&Settings { smoothness, level_horizon: level, steady_zoom: steady, gyro_delay_ms: 0.0, lens: settings.lens.clone() });
+        let x = clip.configure(&Settings { smoothness, level_horizon: level, steady_zoom: steady, lens: settings.lens.clone(), ..Default::default() });
         println!("smoothness {smoothness} steady {steady} level {level}: zoom {:.3} to {:.3} in {:?}", x["leastZoom"].as_f64().unwrap(), x["mostZoom"].as_f64().unwrap(), started.elapsed());
     } } }
     clip.configure(&settings);

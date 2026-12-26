@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import com.skygrade.app.gyro.GyroInfo
 import com.skygrade.app.gyro.GyroReader
+import com.skygrade.app.gyro.LensLook
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -89,6 +90,12 @@ class GyroTest : DeviceTest() {
         find(By.textContains("gyro timing"))
         vm { it.setStab(it.stab.value.settings.copy(gyroDelayMs = -35)) }
         waitForPath()
+        // Another style and another look for the lens, so the export below shows that it gets those too.
+        find(By.text("Cinematic")).click()
+        vm { it.setStab(it.stab.value.settings.copy(lensLook = LensLook.Curvy)) }
+        waitForPath()
+        assertEquals("the style", listOf(0.8f, 50, -35), vm { it.stab.value.settings }.let { listOf(it.smoothness, it.zoomLimit, it.gyroDelayMs) })
+        find(By.text("Cinematic").checked(true))
         // The first steadied frame needs a new shader, which can take an emulator without a graphics card many seconds.
         waitForPicture("steadied picture") { difference(shaky, it) > 2 }
         Thread.sleep(3000)
@@ -106,6 +113,10 @@ class GyroTest : DeviceTest() {
         device.setOrientationLeft()
         find(By.desc("Smoothness slider"))
         shot("28_landscape")
+        find(By.desc("Advanced")).click()
+        find(By.text("Keep the horizon level"))
+        shot("28b_landscape_advanced")
+        device.pressBack()
         device.setOrientationNatural()
 
         // A trimmed export starts counting from zero, and still has to use the right moment of the gyro data.
@@ -150,14 +161,23 @@ class GyroTest : DeviceTest() {
             difference(other, steady) < difference(other, shaky) / 2)
         vm { it.dismissExport() }
 
-        // Opening a clip again brings back the button, the slider and the lens.
+        // Straightening shows right away, and belongs to this clip only.
+        vm { it.setStab(it.stab.value.settings.copy(straighten = 10f)) }
+        waitForPath()
+        waitForPicture("straightened") { difference(steady, it) > 2 }
+        shot("29b_straightened")
+
+        // Opening a clip again brings back the button, the style, the slider and the lens.
+        find(By.text("Locked level")).click()
         vm { it.setStab(it.stab.value.settings.copy(smoothness = 0.8f)) }
         waitForPath()
         vm { it.close() }
         openAndWait(source)
         waitForPath()
         assertEquals(0.8f, vm { it.stab.value.settings.smoothness }, 0.001f)
+        assertEquals("kept the last clip's straightening", 0f, vm { it.stab.value.settings.straighten }, 0f)
         openTab("Steady")
+        find(By.text("Locked level").checked(true))
         find(By.text("80%"))
     }
 

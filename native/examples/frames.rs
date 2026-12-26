@@ -18,7 +18,7 @@ fn main() {
     let started = std::time::Instant::now();
     for lens in found["lenses"].as_array().unwrap().iter().take(3) {
         for steady_zoom in [false, true] { for level_horizon in [false, true] { for smoothness in [0.0, 0.3, 0.5, 1.0] {
-            let settings = Settings { smoothness, level_horizon, steady_zoom, gyro_delay_ms: -35.0, lens: lens["id"].as_str().map(str::to_owned) };
+            let settings = Settings { smoothness, level_horizon, steady_zoom, gyro_delay_ms: -35.0, lens: lens["id"].as_str().map(str::to_owned), ..Default::default() };
             writeln!(out, "{}", clip.configure(&settings)).unwrap();
             for i in 0..345 {
                 data.fill(0.0);

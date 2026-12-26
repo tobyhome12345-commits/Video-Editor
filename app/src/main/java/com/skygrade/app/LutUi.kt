@@ -318,7 +318,7 @@ fun Chip(
 /** A sheet that also slides away when the app closes it, instead of just vanishing. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Sheet(open: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun Sheet(open: Boolean, onClose: () -> Unit, dimmed: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     var shown by remember { mutableStateOf(open) }
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     LaunchedEffect(open) {
@@ -328,7 +328,10 @@ fun Sheet(open: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.(
             shown = false
         }
     }
-    if (shown || open) ModalBottomSheet(onClose, containerColor = Panel, sheetState = state, content = content)
+    if (shown || open) ModalBottomSheet(
+        onClose, containerColor = Panel, sheetState = state,
+        scrimColor = if (dimmed) BottomSheetDefaults.ScrimColor else Color.Transparent, content = content,
+    )
 }
 
 @Composable

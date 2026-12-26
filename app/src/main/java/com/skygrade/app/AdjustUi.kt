@@ -254,7 +254,7 @@ private fun BarsPicker(bars: FilmBars, hdr: Boolean, landscape: Boolean, onChang
 
 /** A row where one thing is picked, with a highlight that glides to it. */
 @Composable
-private fun Choices(name: String, options: List<String>, picked: Int, modifier: Modifier, onPick: (Int) -> Unit) {
+fun Choices(name: String, options: List<String>, picked: Int, modifier: Modifier, onPick: (Int) -> Unit) {
     var last by remember { mutableIntStateOf(picked.coerceAtLeast(0)) }
     if (picked >= 0) last = picked
     val spot = animateFloatAsState(last.toFloat(), Motion.soft(), label = name)

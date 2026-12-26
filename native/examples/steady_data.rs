@@ -26,7 +26,7 @@ fn main() {
     let (f, n) = open();
     let clip = Clip::open(f, n, path).unwrap();
     let (w, h) = clip.size();
-    let mut settings = Settings { smoothness: args[3].parse().unwrap(), level_horizon: false, steady_zoom: false, gyro_delay_ms: 0.0, lens: None };
+    let mut settings = Settings { smoothness: args[3].parse().unwrap(), ..Default::default() };
     if clip.configure(&settings)["needsLens"] == true {
         let camera = clip.describe(1)["camera"].as_str().unwrap_or("").to_owned();
         let words = std::env::var("LENS").unwrap_or(camera);

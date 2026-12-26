@@ -745,7 +745,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private suspend fun steadyFor(gyro: GyroInfo): Steady? {
         val stabiliser = gyro.stabiliser ?: return null
         val result = stabLock.withLock {
-            withContext(Dispatchers.Default) { stabiliser.configure(_stab.value.settings, stabStore.lens(gyro.camera)) }
+            // Straightening was for the clip that's open. The others may not be crooked.
+            withContext(Dispatchers.Default) { stabiliser.configure(_stab.value.settings.copy(straighten = 0f), stabStore.lens(gyro.camera)) }
         }
         return if (result.needsLens || result.problem != null) null else Steady(stabiliser, result.shader)
     }
