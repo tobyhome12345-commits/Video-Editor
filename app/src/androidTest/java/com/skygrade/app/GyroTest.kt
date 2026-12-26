@@ -10,6 +10,7 @@ import androidx.test.uiautomator.By
 import com.skygrade.app.gyro.GyroInfo
 import com.skygrade.app.gyro.GyroReader
 import com.skygrade.app.gyro.LensLook
+import com.skygrade.app.gyro.StabStyle
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -95,7 +96,7 @@ class GyroTest : DeviceTest() {
         vm { it.setStab(it.stab.value.settings.copy(lensLook = LensLook.Curvy)) }
         waitForPath()
         assertEquals("the style", listOf(0.8f, 50, -35), vm { it.stab.value.settings }.let { listOf(it.smoothness, it.zoomLimit, it.gyroDelayMs) })
-        find(By.text("Cinematic").checked(true))
+        assertEquals(StabStyle.Cinematic, StabStyle.of(vm { it.stab.value.settings }.copy(lensLook = LensLook.Straight)))
         // The first steadied frame needs a new shader, which can take an emulator without a graphics card many seconds.
         waitForPicture("steadied picture") { difference(shaky, it) > 2 }
         Thread.sleep(3000)
@@ -177,7 +178,8 @@ class GyroTest : DeviceTest() {
         assertEquals(0.8f, vm { it.stab.value.settings.smoothness }, 0.001f)
         assertEquals("kept the last clip's straightening", 0f, vm { it.stab.value.settings.straighten }, 0f)
         openTab("Steady")
-        find(By.text("Locked level").checked(true))
+        find(By.text("Locked level"))
+        assertEquals(StabStyle.Level, StabStyle.of(vm { it.stab.value.settings }))
         find(By.text("80%"))
     }
 

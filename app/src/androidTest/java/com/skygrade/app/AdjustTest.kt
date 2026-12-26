@@ -148,7 +148,6 @@ class AdjustTest : DeviceTest() {
             waitUntil("${tool.label} reset") { vm { it.adjust.value[tool] } == tool.default }
         }
         vm { it.selectLut(null) }
-        Thread.sleep(1500)
-        assertTrue("back to the original", difference(original, picture(), 0.02f, 0.98f) < 1.5)
+        waitForPicture("back to the original") { difference(original, it, 0.02f, 0.98f) < 1.5 }
     }
 }
