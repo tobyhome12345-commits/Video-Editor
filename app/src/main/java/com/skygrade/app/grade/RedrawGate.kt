@@ -14,16 +14,21 @@ import java.util.concurrent.TimeUnit
 class RedrawGate(private val drawn: () -> Int) {
     @Volatile private var running: CountDownLatch? = null
     private var drawnBefore = drawn()
+    private var longest = SHORT
 
-    fun started() { running = CountDownLatch(1) }
+    fun started() {
+        // Without a frame since the last jump there may be nothing to redraw, and then it never finishes.
+        longest = if (drawn() != drawnBefore) LONG else SHORT
+        running = CountDownLatch(1)
+    }
 
     /** The redrawn frame is there, or there won't be one. Any thread. */
     fun finished() { running?.countDown() }
 
-    /** Waits for the redraw, if there is one. Without a frame since the last jump there may be nothing to redraw, so then it's short. */
+    /** Waits for the redraw, if there is one. */
     fun settle() {
         val latch = running ?: return
-        latch.await(if (drawn() != drawnBefore) LONG else SHORT, TimeUnit.MILLISECONDS)
+        latch.await(longest, TimeUnit.MILLISECONDS)
         running = null
     }
 

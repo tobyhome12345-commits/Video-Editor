@@ -26,6 +26,15 @@ class RedrawGateTest {
         assertTrue("it's over", wait() < 40)
     }
 
+    /** A redraw with nothing to redraw never finishes, and a frame that comes later doesn't change that. */
+    @Test fun aFrameThatComesLaterDoesNotMakeItWait() {
+        gate.jumped()
+        gate.started()
+        drawn++
+        val waited = wait()
+        assertTrue("waited $waited ms", waited < 1000)
+    }
+
     @Test fun withoutAFrameThereIsNothingToWaitLongFor() {
         drawn++
         gate.jumped()
