@@ -394,7 +394,7 @@ class GradeEffectTest {
         // Rows count from the bottom. No GPU hits the middle of a pixel exactly, which shows a little with stripes like these.
         for (y in 0 until h) for (x in 0 until w step 7) {
             val fromTop = 1f - (y + 0.5f) / h
-            if (fromTop in 0.41f..0.79f) assertTrue("x=$x, y=$y should be sharp", off(out, x, y) <= 12)
+            if (fromTop in 0.41f..0.79f) assertTrue("x=$x, y=$y should be sharp, but it's off by ${off(out, x, y)}", off(out, x, y) <= 12)
             else if (fromTop < 0.33f || fromTop > 0.87f) assertTrue("x=$x, y=$y should be blurry", off(out, x, y) > 120)
         }
         // It blurs light, so two halves come out brighter than halfway between their numbers.
@@ -421,11 +421,12 @@ class GradeEffectTest {
         var lastGreen = -1
         for (x in 0 until width) {
             val grey = out[x]
-            assertTrue("grey $x became ${grey.contentToString()}", grey.maxOf { it } - grey.minOf { it } <= 2)
+            assertTrue("grey $x became ${grey.contentToString()}", maxOf(grey[0], grey[1], grey[2]) - minOf(grey[0], grey[1], grey[2]) <= 2)
             assertTrue("grey $x is darker than the one before", grey[0] >= last - 1)
             last = grey[0]
             val (r, g, b) = out[3 * width + x]
             if (x in 200..900) assertTrue("colour $x became $r, $g, $b", r - b > x * 0.75f + 20 && g >= lastGreen - 1)
+            if (x in 200..800) assertTrue("colour $x has nowhere left to go", r < 1023)
             lastGreen = g
         }
         assertEquals(0, out[0][0])

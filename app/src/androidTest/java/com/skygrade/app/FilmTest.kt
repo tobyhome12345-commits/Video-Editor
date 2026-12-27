@@ -234,7 +234,14 @@ class FilmTest : DeviceTest() {
         waitUntil("stop motion") { vm { it.mini.value.steps } == Steps.StopMotion }
         find(By.text("2×")).click()
         waitUntil("twice as fast") { vm { it.mini.value.speed == 2 && it.player.playbackParameters.speed == 2f } }
-        vm { it.setMini(it.mini.value.copy(blur = 0.9f, angle = 8f, paint = 0.8f)); it.scrubTo(1000); it.endScrub() }
+        // A jump right after a change has to show the new place. It used to get stuck on the old picture.
+        for ((i, ms) in listOf(3000L, 1000L, 5000L, 2000L).withIndex()) {
+            val before = picture()
+            vm { it.setMini(it.mini.value.copy(blur = 0.5f + i % 2 * 0.05f)); it.setMini(it.mini.value.copy(paint = 0.5f + i % 2 * 0.05f)); it.scrubTo(ms); it.endScrub() }
+            waitForPicture("the picture at $ms ms") { difference(before, it, 0.1f, 0.9f) > 12 }
+        }
+        // The start of one of stop motion's pictures, so the preview is on the same one as the saved video.
+        vm { it.setMini(it.mini.value.copy(blur = 0.9f, angle = 8f, paint = 0.8f)); it.scrubTo(834); it.endScrub() }
         Thread.sleep(4000)
         shot("72_tilt_shift_after")
         val preview = picture()
@@ -258,7 +265,7 @@ class FilmTest : DeviceTest() {
         val (name, now) = MediaMetadataRetriever().use {
             it.setDataSource(context, saved)
             context.contentResolver.query(saved, arrayOf("_display_name"), null, null, null)!!.use { c -> c.moveToFirst(); c.getString(0) } to
-                it.getFrameAtTime(250_000, MediaMetadataRetriever.OPTION_CLOSEST)!!
+                it.getFrameAtTime(200_000, MediaMetadataRetriever.OPTION_CLOSEST)!!
         }
         assertTrue(name, name.endsWith("_TiltShift.mp4"))
         save("73_tilt_shift_saved", now)

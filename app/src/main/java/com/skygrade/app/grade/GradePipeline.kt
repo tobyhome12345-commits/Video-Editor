@@ -15,6 +15,7 @@ import androidx.media3.common.Effect
 import androidx.media3.common.Format
 import androidx.media3.common.GlObjectsProvider
 import androidx.media3.common.GlTextureInfo
+import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.VideoFrameProcessor
 import androidx.media3.common.util.GlUtil
 import androidx.media3.effect.DefaultGlObjectsProvider
@@ -88,17 +89,47 @@ class GradeFrameProcessorFactory(
         context: Context, debugViewProvider: DebugViewProvider, outputColorInfo: ColorInfo,
         renderFramesAutomatically: Boolean, listenerExecutor: Executor, listener: VideoFrameProcessor.Listener,
     ): VideoFrameProcessor {
+        val gate = RedrawGate { settings.drawn }
         val processor = DefaultVideoFrameProcessor.Factory.Builder()
             .setGlObjectsProvider(TenBitGlObjectsProvider(tenBitOutput))
             .setEnableReplayableCache(canRedraw)
             .build()
-            .create(context, debugViewProvider, withoutHdr(outputColorInfo) ?: outputColorInfo, renderFramesAutomatically, listenerExecutor, listener)
+            .create(context, debugViewProvider, withoutHdr(outputColorInfo) ?: outputColorInfo, renderFramesAutomatically, listenerExecutor,
+                if (canRedraw) Watched(listener, gate) else listener)
         // Media3 would turn a clip that's labelled HDR into light first. Samsung Log has to come through as it was filmed.
         return object : VideoFrameProcessor by processor {
             override fun registerInputStream(inputType: Int, format: Format, effects: List<Effect>, offsetToAddUs: Long) =
                 processor.registerInputStream(inputType, withoutHdr(format.colorInfo)?.let { format.buildUpon().setColorInfo(it).build() } ?: format,
                     effects, offsetToAddUs)
+
+            override fun redraw() {
+                gate.settle()
+                gate.started()
+                processor.redraw()
+            }
+
+            override fun flush() {
+                gate.settle()
+                processor.flush()
+                gate.jumped()
+            }
         }
+    }
+
+    /** Tells [gate] when a redraw is done. Kotlin's "by" skips Java's default methods, so they're all here. Check them whenever Media3 is updated. */
+    private class Watched(private val to: VideoFrameProcessor.Listener, private val gate: RedrawGate) : VideoFrameProcessor.Listener {
+        override fun onInputStreamRegistered(inputType: Int, format: Format, effects: List<Effect>) = to.onInputStreamRegistered(inputType, format, effects)
+        override fun onOutputSizeChanged(width: Int, height: Int) = to.onOutputSizeChanged(width, height)
+        override fun onOutputFrameRateChanged(frameRate: Float) = to.onOutputFrameRateChanged(frameRate)
+        override fun onOutputFrameAvailableForRendering(presentationTimeUs: Long, isRedrawnFrame: Boolean) {
+            to.onOutputFrameAvailableForRendering(presentationTimeUs, isRedrawnFrame)
+            if (isRedrawnFrame) gate.finished()
+        }
+        override fun onError(exception: VideoFrameProcessingException) {
+            to.onError(exception)
+            gate.finished()
+        }
+        override fun onEnded() = to.onEnded()
     }
 
     /** The label to use instead, or null if the clip's own is fine. */

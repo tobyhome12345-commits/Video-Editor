@@ -57,7 +57,7 @@ internal class TiltShift(private val link: (vertex: String, fragment: String) ->
             val into = held ?: canvas(width, height, exact = false).also { held = it }
             if (step != now) {
                 if (copy == 0) copy = link(VERTEX, COPY)
-                pass(copy, frame, into) { set("uLight", 1f) }
+                pass(copy, frame, into) { set("uLight", 1f); set("uSame", 1f) }
                 step = now
             }
             picture = into.texture
@@ -81,7 +81,7 @@ internal class TiltShift(private val link: (vertex: String, fragment: String) ->
                 if (blur == 0) blur = link(VERTEX, BLUR)
                 val small = half ?: canvas((width + 1) / 2, (height + 1) / 2, exact = true).also { half = it }
                 val out = soft ?: canvas(small.width, small.height, exact = true).also { soft = it }
-                pass(copy, picture, small) { set("uLight", light) }
+                pass(copy, picture, small) { set("uLight", light); set("uSame", 0f) }
                 // Smaller sizes of it, so a few samples are enough for a big blur, and nothing flickers.
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, small.texture)
                 GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
@@ -173,10 +173,11 @@ internal class TiltShift(private val link: (vertex: String, fragment: String) ->
             precision highp float;
             uniform highp sampler2D uFrom;
             uniform float uLight; // turns a picture into light
+            uniform float uSame; // 1 for a copy of the same size, which gets exactly the same pixels
             in vec2 vPosition;
             out vec4 outColor;
             void main() {
-                vec4 c = texture(uFrom, vPosition);
+                vec4 c = uSame == 1.0 ? texelFetch(uFrom, ivec2(gl_FragCoord.xy), 0) : texture(uFrom, vPosition);
                 outColor = vec4(uLight == 1.0 ? c.rgb : pow(c.rgb, vec3(uLight)), c.a);
             }"""
 
@@ -253,7 +254,7 @@ internal class TiltShift(private val link: (vertex: String, fragment: String) ->
             }
 
             void main() {
-                vec4 frame = texture(uFrom, vPosition);
+                vec4 frame = texelFetch(uFrom, ivec2(gl_FragCoord.xy), 0); // it's as big as this, so what's sharp stays exactly as it was
                 vec3 c = frame.rgb;
                 if (vPosition.x >= uSplit) {
                     float radius = uRadius * blurry(vPosition);
