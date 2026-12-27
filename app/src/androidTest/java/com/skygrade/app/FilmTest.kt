@@ -9,6 +9,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import com.skygrade.app.grade.CubeLut
 import com.skygrade.app.grade.Film
+import com.skygrade.app.grade.MiniTool
+import com.skygrade.app.grade.Miniature
+import com.skygrade.app.grade.Steps
 import com.skygrade.app.grade.Tool
 import org.junit.Assert.*
 import org.junit.Test
@@ -48,7 +51,7 @@ class FilmTest : DeviceTest() {
         val end = System.currentTimeMillis() + 20_000
         while (error >= 3.0 && System.currentTimeMillis() < end) {
             Thread.sleep(1000)
-            error = difference(original, picture(), 0.02f, 0.98f) { grade(colour(it), lut, look, film.ordinal) }
+            error = difference(original, picture(), 0.02f, 0.98f) { grade(colour(it), lut, look, film.curve) }
         }
         assertTrue("$what: on-screen colours are off by $error of 255", error < 3.0)
     }
@@ -61,7 +64,7 @@ class FilmTest : DeviceTest() {
         shot("60_choose")
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         waitUntil("landscape") { device.displayWidth > device.displayHeight }
-        find(By.text("What did you film this with?"))
+        find(By.text("What kind of video is it?"))
         shot("61_choose_landscape")
         scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
         waitUntil("portrait") { device.displayWidth < device.displayHeight }
@@ -198,5 +201,55 @@ class FilmTest : DeviceTest() {
         vm { it.pick(clip) }
         find(By.text(Film.Normal.label)).click()
         waitUntil("noticed that it's HDR") { vm { it.state.value.hdr } }
+    }
+
+    @Test fun tiltShift_looksTheSameInTheSavedVideo() {
+        val clip = addToGallery("gopro_hero6.mp4")
+        choose(clip, Film.TiltShift)
+        assertEquals("it starts out as a miniature", Miniature(), vm { it.mini.value })
+        for (text in listOf("Steady", "LUTs")) gone(text)
+        shot("71_tilt_shift")
+        val both = picture()
+        vm { it.setSplit(1f) }
+        waitForPicture("before on both sides") { difference(both, it, 0.55f, 0.98f) > 3 }
+        val original = picture()
+        vm { it.setSplit(0f) }
+        waitForPicture("after on both sides") { difference(original, it, 0.02f, 0.45f) > 3 }
+
+        // Drag a line with a finger, in both directions.
+        for ((line, tool) in listOf("Top" to MiniTool.Top, "Bottom" to MiniTool.Bottom)) {
+            val was = vm { it.mini.value[tool] }
+            val grip = find(By.desc("$line blur line")).visibleCenter
+            device.swipe(grip.x, grip.y, grip.x, grip.y + 60, 20)
+            waitUntil("$line moved") { vm { it.mini.value[tool] } != was }
+            val now = vm { it.mini.value[tool] }
+            assertTrue("$line went from $was to $now", if (line == "Top") now > was else now < was)
+        }
+        assertTrue("dragging a line hid the controls", device.hasObject(By.text("Export")))
+        for (tool in MiniTool.entries) {
+            find(By.text(tool.label)).click()
+            find(By.desc(if (tool == MiniTool.Paint) "Toy colour" + " slider" else "Tilt-shift ${tool.label.lowercase()} slider"))
+        }
+        find(By.text("Stop motion")).click()
+        waitUntil("stop motion") { vm { it.mini.value.steps } == Steps.StopMotion }
+        vm { it.setMini(it.mini.value.copy(blur = 0.9f, angle = 8f, paint = 0.8f)); it.scrubTo(1000); it.endScrub() }
+        Thread.sleep(4000)
+        shot("72_tilt_shift_after")
+        val preview = picture()
+        vm { it.trimTo(500, 2000, true); it.endScrub(); it.startExport() }
+        waitUntil("export finished", 300_000) { vm { it.export.value !is ExportState.Running } }
+        val saved = (vm { it.export.value } as ExportState.Done).video
+        added += saved
+        val (name, now) = MediaMetadataRetriever().use {
+            it.setDataSource(context, saved)
+            context.contentResolver.query(saved, arrayOf("_display_name"), null, null, null)!!.use { c -> c.moveToFirst(); c.getString(0) } to
+                it.getFrameAtTime(500_000, MediaMetadataRetriever.OPTION_CLOSEST)!!
+        }
+        assertTrue(name, name.endsWith("_TiltShift.mp4"))
+        save("73_tilt_shift_saved", now)
+        // The same part of it that picture() gives.
+        val part = android.graphics.Bitmap.createBitmap(now, 0, (now.height - now.width / 2) / 2, now.width, now.width / 2)
+        val error = difference(android.graphics.Bitmap.createScaledBitmap(part, preview.width, preview.height, true), preview, 0f, 1f)
+        assertTrue("the saved picture is off by $error of 255", error < 8.0)
     }
 }

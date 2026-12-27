@@ -46,12 +46,14 @@ import com.skygrade.app.grade.ColourMix
 import com.skygrade.app.grade.FilmBars
 import com.skygrade.app.grade.Hue
 import com.skygrade.app.grade.HuePart
+import com.skygrade.app.grade.Knob
 import com.skygrade.app.grade.Title
 import com.skygrade.app.grade.Tool
 import com.skygrade.app.grade.Trim
 
 /** Everything there is to change, in groups that fit the screen without scrolling. The bigger the [weight], the wider its tab. */
 private enum class Tab(val label: String, val icon: Int, val weight: Float = 1f, val tools: List<Tool> = emptyList()) {
+    Mini("Tilt-shift", R.drawable.ic_tilt, 1.2f),
     Steady("Steady", R.drawable.ic_steady),
     Luts("LUTs", R.drawable.ic_look),
     Light("Light", R.drawable.ic_light, tools = listOf(Tool.Exposure, Tool.Contrast, Tool.Highlights, Tool.Shadows, Tool.Vignette, Tool.Glow)),
@@ -67,7 +69,7 @@ private val PanelHeightWide = 62.dp
 
 /**
  * Stabilising, LUTs, the [offered] sliders, single colours, what goes around and on the picture, and trim. Pick a tab, then a tool, then use it.
- * The tabs are at the bottom, so they stay under your thumb while what's above them changes. [steady] and [luts] are
+ * The tabs are at the bottom, so they stay under your thumb while what's above them changes. [steady], [luts] and [mini] are
  * only there if this clip has a use for them.
  */
 @Composable
@@ -76,6 +78,7 @@ fun AdjustBar(
     offered: List<Tool>, adjust: Adjustments, hasLut: Boolean, hdr: Boolean, landscape: Boolean, trim: Trim?, duration: Long,
     bars: FilmBars, onBars: (FilmBars) -> Unit, border: Border, onBorder: (Border) -> Unit,
     title: Title, onTitle: (Title) -> Unit, onEditTitle: (Boolean) -> Unit,
+    mini: (@Composable () -> Unit)?, isMini: Boolean,
     onChange: (Tool, Float) -> Unit, onMix: (Hue, HuePart, Float) -> Unit,
     onTrim: (start: Long, end: Long, showStart: Boolean) -> Unit, onTrimDone: () -> Unit,
     onTrimReset: () -> Unit, onAdjusting: (Boolean) -> Unit,
@@ -87,14 +90,15 @@ fun AdjustBar(
     var part by rememberSaveable { mutableStateOf(HuePart.Richness) }
     var frame by rememberSaveable { mutableStateOf(FramePart.Bars) }
     val tabs = Tab.entries.filter {
-        when (it) { Tab.Steady -> steady != null; Tab.Luts -> luts != null; Tab.Frame, Tab.Trim -> true; else -> !hdr }
+        when (it) { Tab.Mini -> mini != null; Tab.Steady -> steady != null; Tab.Luts -> luts != null; Tab.Frame, Tab.Trim -> true; else -> !hdr }
     }
     // The last clip may have had a tab that this one doesn't.
-    val tab = if (picked in tabs) picked else if (hdr) Tab.Trim else Tab.Light
+    val tab = if (picked in tabs) picked else if (mini != null) Tab.Mini else if (hdr) Tab.Trim else Tab.Light
     val side = Modifier.fillMaxWidth().padding(horizontal = if (landscape) 24.dp else 12.dp)
     Column {
         AnimatedContent(tab, Modifier.fillMaxWidth().height(if (landscape) PanelHeightWide else PanelHeight), { Motion.swap() }, Alignment.Center, "tab") { shown ->
             Box(Modifier.fillMaxSize(), Alignment.Center) { when (shown) {
+                Tab.Mini -> mini?.invoke()
                 Tab.Steady -> steady?.invoke()
                 Tab.Luts -> luts?.invoke()
                 Tab.Light, Tab.Colour -> {
@@ -156,6 +160,7 @@ fun AdjustBar(
         }
         Spacer(Modifier.height(if (landscape) 4.dp else 8.dp))
         TabRow(tabs, tab, landscape, { when (it) {
+            Tab.Mini -> isMini
             Tab.Steady -> isSteady
             Tab.Luts -> hasLut
             Tab.Light, Tab.Colour -> it.tools.any { tool -> tool in offered && adjust[tool] != tool.default }
@@ -218,7 +223,7 @@ private fun HuePicker(mix: ColourMix, picked: Hue, modifier: Modifier, onPick: (
 
 /** Buttons that share the width, and the slider for the one that's picked: under them, or next to them in landscape. */
 @Composable
-private fun ToolPanel(landscape: Boolean, modifier: Modifier, items: List<Item>, picked: Int, onPick: (Int) -> Unit, slider: @Composable (Int) -> Unit) {
+fun ToolPanel(landscape: Boolean, modifier: Modifier, items: List<Item>, picked: Int, onPick: (Int) -> Unit, buttonRoom: Float = 1f, slider: @Composable (Int) -> Unit) {
     val spot = animateFloatAsState(picked.toFloat(), Motion.soft(), label = "tool")
     val buttons = @Composable { width: Modifier ->
         Row(width.drawBehind {
@@ -233,7 +238,7 @@ private fun ToolPanel(landscape: Boolean, modifier: Modifier, items: List<Item>,
         }
     }
     if (landscape) Row(modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        buttons(Modifier.weight(1f))
+        buttons(Modifier.weight(buttonRoom))
         under(Modifier.weight(1f))
     } else Column(modifier) {
         buttons(Modifier.fillMaxWidth())
@@ -281,7 +286,7 @@ fun Choices(name: String, options: List<String>, picked: Int, modifier: Modifier
 }
 
 /** What a tool's button says. */
-private class Item(val label: String, val value: String, val changed: Boolean)
+class Item(val label: String, val value: String, val changed: Boolean)
 
 /** Fades out the sides where there's more to scroll to. */
 fun Modifier.fadingEnds(scroll: ScrollState) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
@@ -309,7 +314,7 @@ private fun ToolButton(item: Item, selected: Boolean, modifier: Modifier, onClic
 }
 
 @Composable
-private fun ToolSlider(tool: Tool, name: String, value: Float, onChange: (Float) -> Unit, onAdjusting: (Boolean) -> Unit) {
+fun ToolSlider(tool: Knob, name: String, value: Float, onChange: (Float) -> Unit, onAdjusting: (Boolean) -> Unit) {
     val reset = rememberSmoothReset(value, onChange)
     Row(verticalAlignment = Alignment.CenterVertically) {
         // Strength, vignette and glow fill from the left. The others fill from the middle, where nothing changes.

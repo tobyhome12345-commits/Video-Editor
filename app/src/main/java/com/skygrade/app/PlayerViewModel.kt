@@ -51,7 +51,10 @@ import com.skygrade.app.grade.LutException
 import com.skygrade.app.grade.LutFade
 import com.skygrade.app.grade.LutLibrary
 import com.skygrade.app.grade.LutPreviews
+import com.skygrade.app.grade.MiniTool
+import com.skygrade.app.grade.Miniature
 import com.skygrade.app.grade.Steady
+import com.skygrade.app.grade.Steps
 import com.skygrade.app.grade.Title
 import com.skygrade.app.grade.TitleFont
 import com.skygrade.app.grade.TitlePlace
@@ -194,6 +197,12 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     val title = _title.asStateFlow()
     private var titleJob: Job? = null
 
+    /** How tilt-shift is set. It's only used for clips that were opened for that. */
+    private val _mini = MutableStateFlow(saved.get<FloatArray>(KEY_MINI)?.let { v ->
+        MiniTool.entries.foldIndexed(Miniature()) { i, all, tool -> all.with(tool, v[i]) }.copy(steps = Steps.entries[v.last().toInt()])
+    } ?: Miniature())
+    val mini = _mini.asStateFlow()
+
     /** The part of the clip to keep, or null for all of it. */
     private val _trim = MutableStateFlow(saved.get<LongArray>(KEY_TRIM)?.let { Trim(it[0], it[1]) })
     val trim = _trim.asStateFlow()
@@ -270,6 +279,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         grade.title = _title.value
         grade.titleAt = _title.value.place.at
         grade.film = film
+        grade.mini = _mini.value.takeIf { film == Film.TiltShift }
         viewModelScope.launch {
             combine(_state, _trim) { state, trim -> (trim?.start ?: 0) * 1000..(trim?.end ?: state.durationMs) * 1000 }.collect { grade.kept = it }
         }
@@ -323,6 +333,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         film = new
         saved[KEY_FILM] = new.name
         grade.film = new
+        grade.mini = _mini.value.takeIf { new == Film.TiltShift }
         grade.lut = null
         val (lut, sliders) = left[new] ?: (null to Adjustments())
         saved[KEY_LUT] = lut
@@ -605,6 +616,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         it.crop = true
         it.bypass = grade.bypass
         it.film = grade.film
+        it.mini = grade.mini
         it.steady = grade.steady
         it.turn = grade.turn
     }
@@ -786,7 +798,8 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     private fun exportName(clip: String): String {
         val base = clip.substringBeforeLast('.').takeIf { clip.contains('.') && it.isNotBlank() }
             ?: SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
-        return "${base}_SkyGrade.mp4"
+        // One that was made by this app doesn't need its name twice.
+        return if (film == Film.TiltShift) "${base.removeSuffix("_SkyGrade")}_TiltShift.mp4" else "${base}_SkyGrade.mp4"
     }
 
     fun selectLut(entry: LutEntry?) {
@@ -1021,6 +1034,14 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         if (_title.value.on) redraw()
     }
 
+    fun setMini(new: Miniature) {
+        if (new == _mini.value) return
+        _mini.value = new
+        saved[KEY_MINI] = FloatArray(MiniTool.entries.size + 1) { i -> MiniTool.entries.getOrNull(i)?.let { new[it] } ?: new.steps.ordinal.toFloat() }
+        if (film == Film.TiltShift) grade.mini = new
+        redraw()
+    }
+
     fun setMix(hue: Hue, part: HuePart, value: Float) {
         val now = _adjust.value
         changeAdjust(now.copy(mix = now.mix.with(hue, part, value.coerceIn(-1f, 1f))))
@@ -1233,6 +1254,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         const val KEY_SPLIT = "split"
         const val KEY_ADJUST = "adjust"
         const val KEY_MIX = "mix"
+        const val KEY_MINI = "miniature"
         const val KEY_TRIM = "trim"
         const val KEY_BARS = "bars 2" // the first one had a style more
         const val KEY_BORDER = "border 2"

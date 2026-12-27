@@ -4,7 +4,9 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The sliders. [step] is the smallest change that shows in the number next to the slider. */
-enum class Tool(val label: String, val min: Float, val max: Float, val default: Float, private val step: Float) {
+enum class Tool(
+    override val label: String, override val min: Float, override val max: Float, override val default: Float, private val step: Float,
+) : Knob {
     /** How much of the LUT to mix in. */
     Strength("Strength", 0f, 1f, 1f, 0.01f),
 
@@ -24,16 +26,12 @@ enum class Tool(val label: String, val min: Float, val max: Float, val default: 
     /** Bright things spill soft light over what's around them. */
     Glow("Glow", 0f, 1f, 0f, 0.01f);
 
-    /** Whether it only goes one way from the left end, instead of both ways from the middle. */
-    val oneWay get() = min == 0f
-
-    /** Rounds to a tidy number, and makes it easy to land exactly on "no change". */
-    fun snap(value: Float): Float {
+    override fun snap(value: Float): Float {
         val tidy = ((value / step).roundToInt() * step).coerceIn(min, max)
         return if (abs(tidy - default) < (max - min) * 0.012f) default else tidy
     }
 
-    fun text(value: Float): String {
+    override fun text(value: Float): String {
         val n = (value / step).roundToInt()
         val sign = if (n > 0) "+" else if (n < 0) "\u2212" else ""
         return when (this) {

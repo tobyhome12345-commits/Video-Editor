@@ -10,7 +10,7 @@ case "$suite-$amount" in
   look-*) tests="$pkg.AdjustTest" ;;
   luts-core) tests="$pkg.LutTest#importFromFiles_compareByFinger_andSwitchLooks,$pkg.LutTest#previews_showEachLook_beforePickingIt" ;;
   luts-all) tests="$pkg.LutTest" ;;
-  film-*) tests="$pkg.FilmTest#eachAnswer_getsItsOwnTools" ;;
+  film-*) tests="$pkg.FilmTest#eachAnswer_getsItsOwnTools,$pkg.FilmTest#tiltShift_looksTheSameInTheSavedVideo" ;;
   ownluts-*) tests="$pkg.FilmTest#ownLuts_canStillBeAdded_forBothKinds,$pkg.FilmTest#samsungLogWithAnHdrLabel_isLeftAsItWasFilmed" ;;
   export-*) tests="$pkg.ExportTest" ;;
   # The other one only measures how fast an emulator plays, which says nothing about a phone.

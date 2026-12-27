@@ -61,6 +61,9 @@ class GradeSettings {
     /** What the sliders are tuned for. */
     @Volatile var film: Film = Film.DLog
 
+    /** Null for everything but [Film.TiltShift]. */
+    @Volatile var mini: Miniature? = null
+
     /**
      * Whether to treat a clip as HDR. Not Samsung Log, whatever its label says: phones may label it like the HDR
      * videos they make, but its LUTs need the camera's own code values.
@@ -104,6 +107,7 @@ class GradeSettings {
  * Steadying the picture comes first, in the same pass, so it's only ever resampled once.
  * Then the order is less exposure, warmth, highlights and shadows, LUT, LUT strength, more exposure, contrast, saturation,
  * single colours, the glow, and the vignette.
+ * Tilt-shift is for videos that are finished already, so it does its work before any of that.
  * Film bars go on top of all that, then the border around what's between them, and the title.
  */
 class GradeEffect(private val settings: GradeSettings) : GlEffect {
@@ -129,6 +133,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
     private var rowSpace = 0
     private var rowData: ByteBuffer = ByteBuffer.allocateDirect(0)
     private val glow = Glow(::link)
+    private val tilt = TiltShift(::link, hdr)
     private val lettering = Lettering(fontOf)
     private val borderOverlay = Overlay(GLES30.GL_TEXTURE5)
     private val titleOverlay = Overlay(GLES30.GL_TEXTURE6)
@@ -152,8 +157,24 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         return Size(inputWidth, size.rows(inputWidth, inputHeight))
     }
 
+    override fun flush() {
+        tilt.forgetStep()
+        super.flush()
+    }
+
+    override fun signalEndOfCurrentInputStream() {
+        tilt.forgetStep()
+        super.signalEndOfCurrentInputStream()
+    }
+
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         val bypass = hdr || settings.bypass
+        val bars = settings.bars
+        val cut = bars.cut(width, height)
+        val input = settings.mini?.let {
+            tilt.draw(inputTexId, width, height, it, splitIn(fit(bars, space(bars, cut))), presentationTimeUs + settings.startUs, plainColour = bypass)
+        } ?: inputTexId
+        check("tilt-shift")
         val fade = if (bypass) LutFade(null) else settings.fade
         val from = fade.from.takeIf { fade.amount < 1f }
         val adjust = if (bypass) Adjustments() else settings.adjustments
@@ -170,9 +191,9 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         lut(program, "uOldLut", GLES30.GL_TEXTURE3, from, old)
         GLES30.glUniform1f(program.at("uFade"), fade.amount)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, inputTexId)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, input)
         GLES30.glUniform1i(program.at("uFrame"), 0)
-        GLES30.glUniform1i(program.at("uFilm"), settings.film.ordinal)
+        GLES30.glUniform1i(program.at("uFilm"), settings.film.curve)
         GLES30.glUniform4f(program.at("uAdjust"), adjust.strength, 2f.pow(adjust.exposure), adjust.contrast, adjust.saturation)
         GLES30.glUniform3f(program.at("uTone"), adjust.warmth, adjust.highlights, adjust.shadows)
         GLES30.glUniform1f(program.at("uMixing"), if (adjust.mix.active) 1f else 0f)
@@ -198,8 +219,6 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             check("glow")
         }
 
-        val bars = settings.bars
-        val cut = bars.cut(width, height)
         GLES30.glUniform1f(program.at("uCut"), if (crops(bars)) cut else 0f)
         GLES30.glUniform2f(program.at("uBars"), if (crops(bars)) 0f else cut, bars.style.ordinal.toFloat())
         around(program, bars, cut, presentationTimeUs + settings.startUs)
@@ -208,26 +227,42 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         settings.drawn++
     }
 
+    /** How tall the part between the film bars ends up. */
+    private fun tall(bars: BarMove) = (bars.to?.rows(width, height) ?: height).toFloat()
+
+    /** The part of the frame that's left for the picture, between the film bars and inside the border. */
+    private fun space(bars: BarMove, cut: Float) = between(settings.border.picture(width.toFloat(), tall(bars)), cut)
+
+    private fun between(e: Edges, cut: Float) = Edges(e.left, cut / 2 + e.top * (1 - cut), e.right, cut / 2 + e.bottom * (1 - cut))
+
+    private fun fit(bars: BarMove, space: Edges): Fit {
+        // Bars that show the picture through them need all of it.
+        val covered = bars.to == null && bars.from == null || bars.style != BarStyle.Soft && bars.style != BarStyle.Glass
+        return if (covered && space.width < 1f) Fit.into(space) else Fit(1f, 0.5f, 0.5f)
+    }
+
+    /** Where the before/after line is in the picture itself. A shrunken picture goes past its own edges under the border, so all or nothing has to go further than that. */
+    private fun splitIn(fit: Fit): Float {
+        val split = settings.split
+        return if (split <= 0f) -9f else if (split >= 1f) 9f else 0.5f + (split - fit.x) / fit.size
+    }
+
     /** The border and the title. They go around and on the part between the film bars, which cover [cut] of the height. */
     private fun around(program: Program, bars: BarMove, cut: Float, timeUs: Long) {
         // The border is drawn once, for where the bars end up, and stretches along while they're moving.
         val wide = width.toFloat()
-        val tall = (bars.to?.rows(width, height) ?: height).toFloat()
+        val tall = tall(bars)
         // The preview is never shown bigger than this. An export gets every pixel.
         val scale = if (settings.strict) 1f else min(1f, PREVIEW / maxOf(wide, tall))
         val border = settings.border
 
-        // Bars that show the picture through them need all of it.
-        val covered = bars.to == null && bars.from == null || bars.style != BarStyle.Soft && bars.style != BarStyle.Glass
-        fun inFrame(e: Edges) = Edges(e.left, cut / 2 + e.top * (1 - cut), e.right, cut / 2 + e.bottom * (1 - cut))
-        val space = inFrame(border.picture(wide, tall))
-        val fit = if (covered && space.width < 1f) Fit.into(space) else Fit(1f, 0.5f, 0.5f)
+        fun inFrame(e: Edges) = between(e, cut)
+        val space = space(bars, cut)
+        val fit = fit(bars, space)
         fun x(at: Float) = 0.5f + (at - fit.x) / fit.size
         fun y(at: Float) = 0.5f + (at - fit.y) / fit.size // both of them from the top, and the GPU counts from the bottom
         GLES30.glUniform3f(program.at("uFit"), 1f / fit.size - 1f, (0.5f - fit.x) / fit.size, (fit.y - 0.5f) / fit.size)
-        // A shrunken picture goes past its own edges under the border, so all or nothing has to go further than that.
-        val split = settings.split
-        GLES30.glUniform1f(program.at("uSplit"), if (split <= 0f) -9f else if (split >= 1f) 9f else x(split))
+        GLES30.glUniform1f(program.at("uSplit"), splitIn(fit))
         GLES30.glUniform4f(program.at("uHidden"), x((space.left + space.right) / 2) - 0.5f, 0.5f - y((space.top + space.bottom) / 2),
             1f - space.width / fit.size, 1f - space.height / fit.size)
         GLES30.glUniform1f(program.at("uPaper"), if (hdr) settings.paper else 0f)
@@ -372,6 +407,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
     override fun release() {
         super.release()
         glow.release()
+        tilt.release()
         borderOverlay.release()
         titleOverlay.release()
         programs.values.forEach { GLES30.glDeleteProgram(it.id) }

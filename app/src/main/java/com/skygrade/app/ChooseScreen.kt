@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.skygrade.app.grade.Film
 
-/** Asks what a clip was filmed with. [onChoose] also gets where its picture was, so the clip can grow out of it. */
+/** Asks what kind of clip it is. [onChoose] also gets where its picture was, so the clip can grow out of it. */
 @Composable
 fun ChooseScreen(clip: PickedClip, onBack: () -> Unit, onChoose: (Film, Rect) -> Unit) {
     var pictureAt by remember { mutableStateOf(Rect.Zero) }
@@ -50,8 +50,8 @@ fun ChooseScreen(clip: PickedClip, onBack: () -> Unit, onChoose: (Film, Rect) ->
         }
     }
     val choices = @Composable { modifier: Modifier ->
-        Column(modifier, Arrangement.spacedBy(if (landscape) 8.dp else 12.dp), Alignment.CenterHorizontally) {
-            Text("What did you film this with?", Modifier.padding(bottom = 6.dp), color = Color.White, fontSize = if (landscape) 18.sp else 22.sp,
+        Column(modifier, Arrangement.spacedBy(if (landscape) 7.dp else 12.dp), Alignment.CenterHorizontally) {
+            Text("What kind of video is it?", Modifier.padding(bottom = 6.dp), color = Color.White, fontSize = if (landscape) 18.sp else 22.sp,
                 fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
             for (film in Film.entries) FilmCard(film, slim = landscape) { onChoose(film, pictureAt) }
         }
@@ -63,7 +63,7 @@ fun ChooseScreen(clip: PickedClip, onBack: () -> Unit, onChoose: (Film, Rect) ->
             val around = if (landscape) PaddingValues(start = 60.dp, end = 28.dp, top = 4.dp, bottom = 4.dp) else PaddingValues(start = 24.dp, end = 24.dp, top = 64.dp, bottom = 20.dp)
             val whole = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(around)
             if (landscape) Row(whole, Arrangement.spacedBy(28.dp), Alignment.CenterVertically) {
-                picture(Modifier.weight(0.8f))
+                picture(Modifier.weight(0.5f))
                 choices(Modifier.weight(1f))
             } else Column(whole, Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
                 picture(Modifier)
@@ -79,16 +79,16 @@ fun ChooseScreen(clip: PickedClip, onBack: () -> Unit, onChoose: (Film, Rect) ->
 private fun FilmCard(film: Film, slim: Boolean, onClick: () -> Unit) {
     val touch = remember { MutableInteractionSource() }
     Row(
-        Modifier.widthIn(max = 420.dp).fillMaxWidth().pressable(touch, 0.97f).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.08f))
+        Modifier.widthIn(max = if (slim) 480.dp else 420.dp).fillMaxWidth().pressable(touch, 0.97f).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.08f))
             .clickable(touch, ripple(), role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = if (slim) 9.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val icon = when (film) { Film.DLog -> R.drawable.ic_drone; Film.SamsungLog -> R.drawable.ic_phone; Film.Normal -> R.drawable.ic_video }
+        val icon = when (film) { Film.DLog -> R.drawable.ic_drone; Film.SamsungLog -> R.drawable.ic_phone; Film.Normal -> R.drawable.ic_video; Film.TiltShift -> R.drawable.ic_tilt }
         Icon(painterResource(icon), null, Modifier.size(28.dp), tint = Quiet)
         Spacer(Modifier.width(18.dp))
         Column {
             Text(film.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-            Text(film.detail, color = Mist, fontSize = 13.sp, lineHeight = 18.sp)
+            Text(film.detail, color = Mist, fontSize = if (slim) 12.sp else 13.sp, lineHeight = if (slim) 16.sp else 18.sp)
         }
     }
 }

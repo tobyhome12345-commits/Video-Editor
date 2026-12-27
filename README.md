@@ -16,6 +16,7 @@ Colour grading for drone footage and phone videos, right on the phone and fully 
 - [x] Vignette
 - [x] Glow, and exporting several clips in one go
 - [x] Interface laid out for a Galaxy S24 Ultra (384 × 832 dp)
+- [x] Tilt-shift, for videos that are finished already
 - [x] Film bars, and cropping to a film's shape
 - [x] Borders, some with words on them, and titles
 - [x] D-Log drone footage, S24 Ultra Log or normal video, each with its own tools
@@ -24,7 +25,7 @@ Colour grading for drone footage and phone videos, right on the phone and fully 
 
 `luts/SkyGrade-Starter.cube` turns D-Log into normal colour, for trying the app out. It comes with every release, and `tools/make_starter_lut.py` makes it.
 
-## What did you film this with?
+## What kind of video is it?
 
 The app asks this after you pick a clip (`grade/Film.kt`). The sliders work differently for each answer, and that's all in the shader in `grade/GradeEffect.kt`, where 0 is D-Log M. The Windows app uses the same shader and always leaves it at 0. It has its own `Adjustments.kt`, without warmth, highlights, shadows, the vignette and the glow.
 
@@ -34,15 +35,17 @@ The app asks this after you pick a clip (`grade/Film.kt`). The sliders work diff
 
 All three have sliders for seven single colours (`grade/ColourMix.kt`), which come after everything else and work in Oklab. They start gently, and are tuned to turn a faint sunset golden and for orange and teal.
 
-All three have a vignette. The first half of the slider darkens the corners, and the second half closes in to a round view. It fits what's between the film bars.
+All of them have a vignette. The first half of the slider darkens the corners, and the second half closes in to a round view. It fits what's between the film bars.
 
 Glow is in `grade/Glow.kt`. The grade is drawn once more at half the size, but only its bright parts. That gets shrunk again and again and added back together, which makes a wide blur, and the grade then lays it over the picture as light. At 0 none of it runs.
 
 ## Exporting several clips
 
+Tilt-shift is the fourth answer. It makes a finished video look like a tiny model, and has the sliders for normal video too. `grade/TiltShift.kt` does its work before all the rest, so the shared shader knows nothing about it: a round blur outside a band across the picture (worked out as light, at half the size), stronger colours for everything that has a colour of its own, and pictures that are held for a moment, like stop motion. The two lines on the picture in `MiniUi.kt` are the edges of the band.
+
 The button next to Export takes the open clip and any others you add, and gives them all the same LUT, sliders, film bars, border and title (`BatchUi.kt`, and `startBatch` in `PlayerViewModel.kt`). They go one after the other through the same `ClipExporter` as a single export. With stabilising on, each clip uses its own gyro data. A clip that can't be done is skipped, and the app says why.
 
-All three have film bars (`grade/FilmBars.kt`), which the same shader draws on top. The Crop style really makes the saved video wider, in whole blocks of 8 pixels, and the preview shows it with black bars. Clips that are taller than wide get bars as if they were 16:9.
+All of them have film bars (`grade/FilmBars.kt`), which the same shader draws on top. The Crop style really makes the saved video wider, in whole blocks of 8 pixels, and the preview shows it with black bars. Clips that are taller than wide get bars as if they were 16:9.
 
 Borders (`grade/Border.kt`) and titles (`grade/Title.kt`) go around and on whatever the film bars leave, so the three always fit together. `grade/Lettering.kt` draws them as see-through pictures, once and not for every frame, and the same shader lays them over the video. A border that covers the edges makes the picture shrink a little to fit inside. The fonts are Jost, Cinzel, Bebas Neue and Caveat, cut down to Latin letters. Anything else, like emoji, comes from the phone's own fonts.
 

@@ -2,7 +2,7 @@ package com.skygrade.app.grade
 
 /**
  * What a clip was filmed with, which the user says after picking it. It decides which tools there are and how the sliders
- * work. The shader in [GradeEffect] knows each one by its place in this list.
+ * work.
  */
 enum class Film(
     val label: String, val detail: String, val tools: List<Tool>,
@@ -23,4 +23,10 @@ enum class Film(
         luts = "luts-s24-own", builtIn = "luts-s24", madeFor = "Made for S24 Ultra Log"),
 
     Normal("Normal video", "Any camera, no log. Just the sliders.", Tool.entries - Tool.Strength),
+
+    /** For after stabilising and colouring, so the sliders are the ones for a normal video. */
+    TiltShift("Tilt-shift", "For finished videos. Turns the world into a tiny model.", Tool.entries - Tool.Strength);
+
+    /** What the shader calls the kind of picture it is. */
+    val curve get() = if (this == TiltShift) Normal.ordinal else ordinal
 }

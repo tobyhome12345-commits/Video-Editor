@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.skygrade.app.grade.Film
 import com.skygrade.app.grade.LutEntry
 import com.skygrade.app.grade.LutPreviews
 import kotlinx.coroutines.flow.first
@@ -152,8 +153,9 @@ private fun SideLabel(text: String) = Text(
 
 /** Takes the place of the LUTs. */
 @Composable
-fun HdrNote(luts: Boolean) = Text(
-    "This is an HDR clip, so ${if (luts) "LUTs and colour sliders" else "the colour sliders"} are off. You can still add film bars, trim and export it.",
+fun HdrNote(film: Film) = Text(
+    "This is an HDR clip, so ${if (film.luts != null) "LUTs and colour sliders" else "the colour sliders"} are off. " +
+        "You can still ${if (film == Film.TiltShift) "blur it" else "add film bars"}, trim and export it.",
     Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Mist, fontSize = 14.sp,
 )
 

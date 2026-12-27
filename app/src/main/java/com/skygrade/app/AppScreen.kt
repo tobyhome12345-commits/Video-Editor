@@ -68,6 +68,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.skygrade.app.grade.Miniature
+import com.skygrade.app.grade.Film
 import com.skygrade.app.grade.Trim
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -190,6 +192,9 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
     val bars by vm.bars.collectAsStateWithLifecycle()
     val border by vm.border.collectAsStateWithLifecycle()
     val title by vm.title.collectAsStateWithLifecycle()
+    val mini by vm.mini.collectAsStateWithLifecycle()
+    val tilts = state.film == Film.TiltShift
+    var linesShown by remember { mutableStateOf(false) }
     val export by vm.export.collectAsStateWithLifecycle()
     // LUT files have no type Android knows, so the picker has to show every file.
     val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), vm::importLuts)
@@ -211,7 +216,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
     var bottomBar by remember(landscape) { mutableIntStateOf(0) }
 
     // In landscape the controls sit on top of the picture, so get them out of the way.
-    LaunchedEffect(controls, state.playing, busy, landscape, luts.active, adjust, bars, border, title, stab.settings, stab.on) {
+    LaunchedEffect(controls, state.playing, busy, landscape, luts.active, adjust, bars, border, title, mini, stab.settings, stab.on) {
         if (landscape && controls && state.playing && !busy) {
             delay(3000)
             controls = false
@@ -241,8 +246,11 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
             }.aspectRatio(state.aspect, matchHeightConstraintsFirst = landscape)) {
                 VideoSurface(vm, Modifier.fillMaxSize())
                 androidx.compose.animation.AnimatedVisibility(
-                    (luts.active != null || adjust.active) && !state.hdr && !state.loading, enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.quick()),
+                    ((luts.active != null || adjust.active) && !state.hdr || tilts && mini.active) && !state.loading, enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.quick()),
                 ) { CompareSlider(vm, showLabels = showControls, inPicture.value, onDragging = { comparing = it }) }
+                androidx.compose.animation.AnimatedVisibility(
+                    tilts && linesShown && !state.loading, enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.quick()),
+                ) { BlurLines(mini, vm::setMini, state.aspect, bars, border) { adjusting = it } }
                 poster?.let { Poster(it, origin, ready = !state.loading, onGone = vm::clearPoster) }
             }
             // Most clips open too fast to need this, so it only shows up if there's a wait.
@@ -264,12 +272,13 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
         ) {
             Transport(vm, state, landscape, {
                 val hasLuts = state.film.luts != null
-                if (state.hdr) HdrNote(hasLuts)
+                if (state.hdr) HdrNote(state.film)
                 val lutBar = @Composable { LutBar(luts, vm.previews, landscape, vm::selectLut, importLuts) { libraryOpen = true } }
                 AdjustBar(
                     stabBar.takeIf { state.film.gyro }, stab.on, lutBar.takeIf { hasLuts && !state.hdr },
                     state.film.tools, adjust, luts.active != null, state.hdr, landscape, trim, state.durationMs, bars, vm::setBars,
                     border, vm::setBorder, title, vm::setTitle, vm::editTitle,
+                    if (tilts) { -> MiniPanel(mini, vm::setMini, landscape, state.hdr, { linesShown = it }) { adjusting = it } } else null, tilts && mini != Miniature(),
                     vm::setAdjust, vm::setMix, vm::trimTo, vm::endScrub, vm::resetTrim,
                 ) { adjusting = it }
             }) { scrubbing = it }

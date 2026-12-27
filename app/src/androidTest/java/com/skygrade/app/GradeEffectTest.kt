@@ -22,6 +22,8 @@ import com.skygrade.app.grade.HuePart
 import com.skygrade.app.grade.GradeSettings
 import com.skygrade.app.grade.GradeShaderProgram
 import com.skygrade.app.grade.LutFade
+import com.skygrade.app.grade.Miniature
+import com.skygrade.app.grade.Steps
 import com.skygrade.app.grade.TenBitGlObjectsProvider
 import com.skygrade.app.grade.Title
 import com.skygrade.app.grade.TitlePlace
@@ -140,7 +142,7 @@ class GradeEffectTest {
             var all = 0f
             for (i in out.indices) {
                 val color = input(i % width, i / width).map { it / 1023f }.toFloatArray()
-                val expected = grade(color, lut, look, film.ordinal)
+                val expected = grade(color, lut, look, film.curve)
                 for (c in 0..2) abs(out[i][c] - expected[c] * 1023).let { worst = maxOf(worst, it); all += it }
             }
             // Every step before them rounds a little. Single colours can push red, green or blue to almost nothing, where
@@ -154,7 +156,7 @@ class GradeEffectTest {
     /** Highlights and shadows never swap two levels or cut one off, and greys stay grey unless you warm them up. */
     @Test fun tonesKeepTheOrderOfEveryLevel() {
         for (film in Film.entries) for (high in listOf(-1f, 1f)) for (low in listOf(-1f, 1f)) {
-            val levels = (0..1000).map { step -> FloatArray(3) { step / 1000f }.let { grade(it, null, Adjustments(highlights = high, shadows = low), film.ordinal) } }
+            val levels = (0..1000).map { step -> FloatArray(3) { step / 1000f }.let { grade(it, null, Adjustments(highlights = high, shadows = low), film.curve) } }
             for (i in 1..1000) assertTrue("$film, highlights $high, shadows $low, level $i", levels[i][0] > levels[i - 1][0])
             for (c in levels) assertEquals(c[0], c[2], 1e-4f)
             assertEquals(0f, levels.first()[1], 1e-3f)
@@ -377,5 +379,70 @@ class GradeEffectTest {
         settings.adjustments = Adjustments(exposure = 1f, saturation = 1f)
         settings.bypass = true
         assertArrayEquals(input(500, 0), draw()[500])
+    }
+
+    @Test fun tiltShift_blursOnlyWhereItShould() {
+        val w = 640
+        val h = 360
+        // Thin stripes, which any blur turns grey.
+        val stripes = { x: Int, y: Int -> if ((x / 2 + y / 2) % 2 == 0) intArrayOf(800, 700, 600) else intArrayOf(200, 300, 400) }
+        scene = stripes
+        settings.film = Film.TiltShift
+        settings.mini = Miniature(blur = 1f, top = 0.4f, bottom = 0.2f, fade = 0f, paint = 0f)
+        fun off(out: Array<IntArray>, x: Int, y: Int) = (0..2).maxOf { abs(out[y * w + x][it] - stripes(x, y)[it]) }
+        var out = draw(w, h, h)
+        // Rows count from the bottom.
+        for (y in 0 until h) for (x in 0 until w step 7) {
+            val fromTop = 1f - (y + 0.5f) / h
+            if (fromTop in 0.41f..0.79f) assertTrue("x=$x, y=$y should be sharp", off(out, x, y) <= 1)
+            else if (fromTop < 0.33f || fromTop > 0.87f) assertTrue("x=$x, y=$y should be blurry", off(out, x, y) > 200)
+        }
+        // It blurs light, so two halves come out brighter than halfway between their numbers.
+        val even = out[5 * w + w / 2]
+        assertTrue("blurry stripes came out as ${even.contentToString()}", even[0] in 580..625 && even[2] in 505..530)
+
+        // Nothing at the top when that's off, and nothing on the "before" side.
+        settings.mini = Miniature(blur = 1f, top = 0f, bottom = 0.2f, fade = 0f, paint = 0.6f)
+        settings.split = 0.5f
+        out = draw(w, h, h)
+        for (y in 0 until h step 3) for (x in 0 until w / 2 - 1 step 7) assertTrue("before, x=$x, y=$y", off(out, x, y) <= 1)
+        settings.split = 0f
+        settings.mini = Miniature(blur = 1f, top = 0f, bottom = 0.2f, fade = 0f, paint = 0f)
+        out = draw(w, h, h)
+        for (x in 0 until w step 7) assertTrue("the top at $x", off(out, x, h - 2) <= 1)
+    }
+
+    @Test fun toyColours_leaveGreysAlone_andNeverGoFlat() {
+        settings.film = Film.TiltShift
+        settings.mini = Miniature(blur = 0f, paint = 1f)
+        scene = { x, y -> if (y < 2) intArrayOf(x, x, x) else intArrayOf(x, x / 2, x / 4) }
+        val out = draw()
+        var last = -1
+        for (x in 0 until width) {
+            val grey = out[x]
+            assertTrue("grey $x became ${grey.contentToString()}", grey.maxOf { it } - grey.minOf { it } <= 2)
+            assertTrue("grey $x is darker than the one before", grey[0] >= last - 1)
+            last = grey[0]
+            val (r, g, b) = out[3 * width + x]
+            if (x in 200..900) assertTrue("colour $x became $r, $g, $b", r - b > x * 0.75f + 20 && r < 1023)
+        }
+        assertEquals(0, out[0][0])
+        assertEquals(1023, out[width - 1][0])
+    }
+
+    @Test fun stopMotion_holdsEachPicture() {
+        settings.film = Film.TiltShift
+        settings.mini = Miniature(blur = 0f, paint = 0f, steps = Steps.StopMotion)
+        val shown = (0 until 30).map { frame ->
+            scene = { _, _ -> intArrayOf(frame * 30, 500, 500) }
+            timeUs = frame * 1_000_000L / 30
+            draw()[0][0] / 30
+        }
+        assertEquals((0 until 30).map { it / 3 * 3 }, shown)
+        // Going to another place in the clip never shows the old picture.
+        shader.flush()
+        scene = { _, _ -> intArrayOf(77, 500, 500) }
+        assertEquals(77, draw()[0][0])
+        timeUs = 0L
     }
 }
