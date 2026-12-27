@@ -199,7 +199,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
 
     /** How tilt-shift is set. It's only used for clips that were opened for that. */
     private val _mini = MutableStateFlow(saved.get<FloatArray>(KEY_MINI)?.let { v ->
-        MiniTool.entries.foldIndexed(Miniature()) { i, all, tool -> all.with(tool, v[i]) }.copy(steps = Steps.entries[v.last().toInt()])
+        MiniTool.entries.foldIndexed(Miniature()) { i, all, tool -> all.with(tool, v[i]) }.copy(steps = Steps.entries[v[MiniTool.entries.size].toInt()], speed = v.last().toInt())
     } ?: Miniature())
     val mini = _mini.asStateFlow()
 
@@ -258,6 +258,9 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     var player: ExoPlayer by mutableStateOf(newPlayer())
         private set
 
+    /** How fast the clip plays, so the preview goes like the exported video will. */
+    private val speed get() = (grade.mini?.speed ?: 1).toFloat()
+
     private fun newPlayer(): ExoPlayer = ExoPlayer.Builder(getApplication<Application>())
         .setRenderersFactory(GradeRenderersFactory(getApplication(), grade).setEnableDecoderFallback(true).setMediaCodecSelector(decoders))
         .setAudioAttributes(
@@ -268,6 +271,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         .build()
         .apply {
             setVideoEffects(listOf(GradeEffect(grade)))
+            setPlaybackSpeed(speed)
             addListener(Events())
         }
 
@@ -280,6 +284,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         grade.titleAt = _title.value.place.at
         grade.film = film
         grade.mini = _mini.value.takeIf { film == Film.TiltShift }
+        player.setPlaybackSpeed(speed)
         viewModelScope.launch {
             combine(_state, _trim) { state, trim -> (trim?.start ?: 0) * 1000..(trim?.end ?: state.durationMs) * 1000 }.collect { grade.kept = it }
         }
@@ -334,6 +339,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
         saved[KEY_FILM] = new.name
         grade.film = new
         grade.mini = _mini.value.takeIf { new == Film.TiltShift }
+        player.setPlaybackSpeed(speed)
         grade.lut = null
         val (lut, sliders) = left[new] ?: (null to Adjustments())
         saved[KEY_LUT] = lut
@@ -703,7 +709,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                     try {
                         val facts = if (open) ClipFacts(checkNotNull(videoFormat), _state.value.durationMs, bytes(app, clip.uri)) else readFacts(app, clip.uri)
                         val length = if (open) clip.lengthMs else facts.durationMs
-                        named.copy(facts = facts, lengthMs = length, space = exporter.size(clip.uri, facts, length),
+                        named.copy(facts = facts, lengthMs = length, space = exporter.size(clip.uri, facts, length / (grade.mini?.speed ?: 1)),
                             state = if (!grade.bypass && grade.isHdr(facts.format.colorInfo)) BatchClip.State.Failed(HdrInBatch) else BatchClip.State.Waiting)
                     } catch (e: CancellationException) {
                         throw e
@@ -1037,8 +1043,9 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
     fun setMini(new: Miniature) {
         if (new == _mini.value) return
         _mini.value = new
-        saved[KEY_MINI] = FloatArray(MiniTool.entries.size + 1) { i -> MiniTool.entries.getOrNull(i)?.let { new[it] } ?: new.steps.ordinal.toFloat() }
+        saved[KEY_MINI] = MiniTool.entries.map { new[it] }.toFloatArray() + new.steps.ordinal.toFloat() + new.speed.toFloat()
         if (film == Film.TiltShift) grade.mini = new
+        player.setPlaybackSpeed(speed)
         redraw()
     }
 
@@ -1232,7 +1239,7 @@ class PlayerViewModel(app: Application, private val saved: SavedStateHandle) : A
                         stoppedAtEnd = true
                         setPlaying(false)
                     }
-                    delay(33)
+                    delay((33 / speed).toLong())
                 }
             }
         }

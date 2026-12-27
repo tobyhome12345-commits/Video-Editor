@@ -278,7 +278,7 @@ private fun PlayerScreen(vm: PlayerViewModel, state: PlayerState, origin: Rect, 
                     stabBar.takeIf { state.film.gyro }, stab.on, lutBar.takeIf { hasLuts && !state.hdr },
                     state.film.tools, adjust, luts.active != null, state.hdr, landscape, trim, state.durationMs, bars, vm::setBars,
                     border, vm::setBorder, title, vm::setTitle, vm::editTitle,
-                    if (tilts) { -> MiniPanel(mini, vm::setMini, landscape, state.hdr, { linesShown = it }) { adjusting = it } } else null, tilts && mini != Miniature(),
+                    if (tilts) { -> MiniPanel(mini, vm::setMini, landscape, state.hdr, { linesShown = it }) { adjusting = it } } else null, tilts && mini != Miniature(), if (tilts) mini.speed else 1,
                     vm::setAdjust, vm::setMix, vm::trimTo, vm::endScrub, vm::resetTrim,
                 ) { adjusting = it }
             }) { scrubbing = it }

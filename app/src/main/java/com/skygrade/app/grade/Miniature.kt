@@ -52,7 +52,9 @@ enum class MiniTool(override val label: String, override val min: Float, overrid
 }
 
 /** How things move. Real models are filmed photo by photo, so holding each picture for a moment looks like that. */
-enum class Steps(val label: String, val perSecond: Int) { Smooth("Smooth", 0), Choppy("Choppy", 15), StopMotion("Stop motion", 10) }
+enum class Steps(val label: String, val short: String, val perSecond: Int) {
+    Smooth("Smooth", "Smooth", 0), Choppy("Choppy", "Choppy", 15), StopMotion("Stop motion", "Stop-mo", 10)
+}
 
 /**
  * Makes a real place look like a tiny model: only a band across the picture is sharp, like when a camera is very close
@@ -66,6 +68,8 @@ data class Miniature(
     val angle: Float = MiniTool.Angle.default,
     val paint: Float = MiniTool.Paint.default,
     val steps: Steps = Steps.Smooth,
+    /** How many times faster everything goes, one of [SPEEDS]. Small things look quick. */
+    val speed: Int = 1,
 ) {
     /** Whether it changes how a frame looks. */
     val active get() = blurs || paint > 0f
@@ -94,11 +98,13 @@ data class Miniature(
         }
     }
 
-    /** Which picture of the stop motion is due. A little early, because times are rounded. */
+    /** Which picture of the stop motion is due, at a time in the finished video. A little early, because times are rounded. */
     fun step(timeUs: Long): Long = Math.floorDiv((timeUs + 4000) * steps.perSecond, 1_000_000L)
 
     companion object {
         /** The thinnest that the sharp band gets, as a part of the height. */
         const val SHARPEST = 0.04f
+
+        val SPEEDS = listOf(1, 2, 4)
     }
 }

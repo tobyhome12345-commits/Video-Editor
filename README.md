@@ -41,7 +41,7 @@ Glow is in `grade/Glow.kt`. The grade is drawn once more at half the size, but o
 
 ## Exporting several clips
 
-Tilt-shift is the fourth answer. It makes a finished video look like a tiny model, and has the sliders for normal video too. `grade/TiltShift.kt` does its work before all the rest, so the shared shader knows nothing about it: a round blur outside a band across the picture (worked out as light, at half the size), stronger colours for everything that has a colour of its own, and pictures that are held for a moment, like stop motion. The two lines on the picture in `MiniUi.kt` are the edges of the band.
+Tilt-shift is the fourth answer. It makes a finished video look like a tiny model, and has the sliders for normal video too. `grade/TiltShift.kt` does its work before all the rest, so the shared shader knows nothing about it: a round blur outside a band across the picture (worked out as light, at half the size), stronger colours for everything that has a colour of its own, and pictures that are held for a moment, like stop motion. It can also play faster: the preview uses the player's own speed, and an export leaves out the extra frames, so the video keeps its frame rate. The two lines on the picture in `MiniUi.kt` are the edges of the band.
 
 The button next to Export takes the open clip and any others you add, and gives them all the same LUT, sliders, film bars, border and title (`BatchUi.kt`, and `startBatch` in `PlayerViewModel.kt`). They go one after the other through the same `ClipExporter` as a single export. With stabilising on, each clip uses its own gyro data. A clip that can't be done is skipped, and the app says why.
 

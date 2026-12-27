@@ -78,7 +78,7 @@ fun AdjustBar(
     offered: List<Tool>, adjust: Adjustments, hasLut: Boolean, hdr: Boolean, landscape: Boolean, trim: Trim?, duration: Long,
     bars: FilmBars, onBars: (FilmBars) -> Unit, border: Border, onBorder: (Border) -> Unit,
     title: Title, onTitle: (Title) -> Unit, onEditTitle: (Boolean) -> Unit,
-    mini: (@Composable () -> Unit)?, isMini: Boolean,
+    mini: (@Composable () -> Unit)?, isMini: Boolean, speed: Int,
     onChange: (Tool, Float) -> Unit, onMix: (Hue, HuePart, Float) -> Unit,
     onTrim: (start: Long, end: Long, showStart: Boolean) -> Unit, onTrimDone: () -> Unit,
     onTrimReset: () -> Unit, onAdjusting: (Boolean) -> Unit,
@@ -147,7 +147,7 @@ fun AdjustBar(
                 }
                 Tab.Trim -> Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val length = @Composable { Text(
-                        "Keeping ${formatTimeExact(trim?.length ?: duration)}", color = if (trim != null) Amber else Mist,
+                        (trim?.length ?: duration).let { "Keeping ${formatTimeExact(it)}" + if (speed > 1) ", ${formatTimeExact(it / speed)} at $speed×" else "" }, color = if (trim != null) Amber else Mist,
                         style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
                     ) }
                     if (!landscape) length()

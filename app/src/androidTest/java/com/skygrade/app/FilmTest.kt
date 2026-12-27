@@ -232,6 +232,8 @@ class FilmTest : DeviceTest() {
         }
         find(By.text("Stop motion")).click()
         waitUntil("stop motion") { vm { it.mini.value.steps } == Steps.StopMotion }
+        find(By.text("2×")).click()
+        waitUntil("twice as fast") { vm { it.mini.value.speed == 2 && it.player.playbackParameters.speed == 2f } }
         vm { it.setMini(it.mini.value.copy(blur = 0.9f, angle = 8f, paint = 0.8f)); it.scrubTo(1000); it.endScrub() }
         Thread.sleep(4000)
         shot("72_tilt_shift_after")
@@ -240,10 +242,23 @@ class FilmTest : DeviceTest() {
         waitUntil("export finished", 300_000) { vm { it.export.value !is ExportState.Running } }
         val saved = (vm { it.export.value } as ExportState.Done).video
         added += saved
+        fun length(video: Uri) = MediaExtractor().run {
+            setDataSource(context, video, null)
+            selectTrack((0 until trackCount).first { getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("video/") })
+            val times = ArrayList<Long>()
+            while (sampleTime >= 0) { times.add(sampleTime); advance() }
+            release()
+            times.maxOf { it } to times.size
+        }
+        val (us, frames) = length(saved)
+        val (allUs, allFrames) = length(clip)
+        val rate = (allFrames - 1) * 1e6 / allUs
+        assertEquals("1.5 seconds at twice the speed", 750_000.0, us + 1e6 / rate, 80_000.0)
+        assertEquals("as many frames each second as before", rate, (frames - 1) * 1e6 / us, rate * 0.05)
         val (name, now) = MediaMetadataRetriever().use {
             it.setDataSource(context, saved)
             context.contentResolver.query(saved, arrayOf("_display_name"), null, null, null)!!.use { c -> c.moveToFirst(); c.getString(0) } to
-                it.getFrameAtTime(500_000, MediaMetadataRetriever.OPTION_CLOSEST)!!
+                it.getFrameAtTime(250_000, MediaMetadataRetriever.OPTION_CLOSEST)!!
         }
         assertTrue(name, name.endsWith("_TiltShift.mp4"))
         save("73_tilt_shift_saved", now)

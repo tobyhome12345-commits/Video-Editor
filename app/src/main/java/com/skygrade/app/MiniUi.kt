@@ -34,7 +34,7 @@ import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.tan
 
-/** Everything about tilt-shift: how things move, and under that the sliders. [onShown] says whether you're looking at it. */
+/** Everything about tilt-shift: how things move and how fast, and under that the sliders. [onShown] says whether you're looking at it. */
 @Composable
 fun MiniPanel(
     mini: Miniature, onChange: (Miniature) -> Unit, landscape: Boolean, hdr: Boolean, onShown: (Boolean) -> Unit, onAdjusting: (Boolean) -> Unit,
@@ -49,7 +49,10 @@ fun MiniPanel(
     val tools = MiniTool.entries.filter { it != MiniTool.Paint || !hdr }
     val tool = if (picked in tools) picked else MiniTool.Blur
     val movement = @Composable { modifier: Modifier ->
-        Choices("Movement", Steps.entries.map { it.label }, mini.steps.ordinal, modifier) { onChange(now.copy(steps = Steps.entries[it])) }
+        Choices("Movement", Steps.entries.map { if (landscape) it.short else it.label }, mini.steps.ordinal, modifier) { onChange(now.copy(steps = Steps.entries[it])) }
+    }
+    val speed = @Composable { modifier: Modifier ->
+        Choices("Speed", Miniature.SPEEDS.map { "$it×" }, Miniature.SPEEDS.indexOf(mini.speed), modifier) { onChange(now.copy(speed = Miniature.SPEEDS[it])) }
     }
     val sliders = @Composable { modifier: Modifier ->
         ToolPanel(landscape, modifier, tools.map { Item(it.label, it.text(mini[it]), mini[it] != it.default) }, tools.indexOf(tool), { picked = tools[it] }, buttonRoom = 1.4f) { at ->
@@ -58,10 +61,14 @@ fun MiniPanel(
         }
     }
     if (landscape) Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        movement(Modifier.weight(0.31f))
-        sliders(Modifier.weight(0.69f))
+        movement(Modifier.width(180.dp))
+        speed(Modifier.width(102.dp))
+        sliders(Modifier.weight(1f))
     } else Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp)) {
-        movement(Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+            movement(Modifier.weight(0.7f))
+            speed(Modifier.weight(0.3f))
+        }
         sliders(Modifier.fillMaxWidth())
     }
 }

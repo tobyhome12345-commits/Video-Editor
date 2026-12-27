@@ -23,7 +23,11 @@
 -keep class androidx.core.view.ViewGroupKt {
   kotlin.sequences.Sequence getChildren(android.view.ViewGroup);
 }
+-keep class androidx.media3.common.PlaybackParameters {
+  float speed;
+}
 -keep class androidx.media3.common.Player {
+  androidx.media3.common.PlaybackParameters getPlaybackParameters();
   long getCurrentPosition();
   boolean getPlayWhenReady();
   int getPlaybackState();

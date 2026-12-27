@@ -15,7 +15,9 @@ import androidx.media3.common.ColorInfo
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.Clock
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.transformer.Codec
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultAssetLoaderFactory
@@ -67,9 +69,10 @@ class ClipExporter(private val context: Context) {
         source: Uri, name: String, format: Format, durationMs: Long, trim: Trim?, look: GradeSettings, onProgress: (Float) -> Unit,
     ): SavedVideo {
         val length = trim?.length ?: durationMs
+        val speed = look.mini?.speed ?: 1
         val bitrate = bitrate(source, format, durationMs)
         withContext(Dispatchers.IO) {
-            val needed = copySize(bitrate, length) + SPARE_BYTES
+            val needed = copySize(bitrate, length / speed) + SPARE_BYTES
             if (Environment.getExternalStorageDirectory().usableSpace < needed) throw NotEnoughSpaceException(needed)
         }
         // Kept outside the block that makes it, which gives nothing back if the user cancels at that very moment.
@@ -116,7 +119,16 @@ class ClipExporter(private val context: Context) {
             if (trim != null) setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder().setStartPositionMs(trim.start).setEndPositionMs(trim.end).build())
         }.build()
-        val edited = EditedMediaItem.Builder(item).setEffects(Effects(emptyList(), listOf(GradeEffect(look)))).build()
+        val speed = look.mini?.speed ?: 1
+        // Twice as fast would be twice as many frames per second. Leave out the extra ones, before any work goes into them.
+        val drop = if (speed > 1) listOf(FrameDropEffect.createSimpleFrameDropEffect(speed.toFloat(), 1f)) else emptyList()
+        val edited = EditedMediaItem.Builder(item).setEffects(Effects(emptyList(), drop + GradeEffect(look))).apply {
+            // The sound goes along.
+            if (speed > 1) setSpeed(object : SpeedProvider {
+                override fun getSpeed(timeUs: Long) = speed.toFloat()
+                override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET
+            })
+        }.build()
         val decoders = DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build()
         val transformer = Transformer.Builder(context)
             .setVideoFrameProcessorFactory(GradeFrameProcessorFactory(look, canRedraw = false, tenBitOutput = tenBitLevel != null))

@@ -169,10 +169,13 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         val bypass = hdr || settings.bypass
+        // An export hands over frames that are already sped up. The preview's player does that by itself, later.
+        val speed = settings.mini?.speed ?: 1
+        val timeUs = settings.startUs + presentationTimeUs * (if (settings.strict) speed else 1)
         val bars = settings.bars
         val cut = bars.cut(width, height)
         val input = settings.mini?.let {
-            tilt.draw(inputTexId, width, height, it, splitIn(fit(bars, space(bars, cut))), presentationTimeUs + settings.startUs, plainColour = bypass)
+            tilt.draw(inputTexId, width, height, it, splitIn(fit(bars, space(bars, cut))), timeUs / speed, plainColour = bypass)
         } ?: inputTexId
         check("tilt-shift")
         val fade = if (bypass) LutFade(null) else settings.fade
@@ -182,7 +185,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         val old = onGpu(from, fade.to)
 
         val steady = settings.steady
-        val rows = if (steady == null) 0 else rows(steady, presentationTimeUs + settings.startUs)
+        val rows = if (steady == null) 0 else rows(steady, timeUs)
         if (steady != null && rows == 0 && settings.strict) throw VideoFrameProcessingException("Couldn't steady the frame at $presentationTimeUs")
         val program = program(if (rows > 0) steady?.shader else null)
         GLES30.glUseProgram(program.id)
@@ -221,7 +224,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
 
         GLES30.glUniform1f(program.at("uCut"), if (crops(bars)) cut else 0f)
         GLES30.glUniform2f(program.at("uBars"), if (crops(bars)) 0f else cut, bars.style.ordinal.toFloat())
-        around(program, bars, cut, presentationTimeUs + settings.startUs)
+        around(program, bars, cut, timeUs, speed)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         check("draw")
         settings.drawn++
@@ -248,7 +251,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
     }
 
     /** The border and the title. They go around and on the part between the film bars, which cover [cut] of the height. */
-    private fun around(program: Program, bars: BarMove, cut: Float, timeUs: Long) {
+    private fun around(program: Program, bars: BarMove, cut: Float, timeUs: Long, speed: Int) {
         // The border is drawn once, for where the bars end up, and stretches along while they're moving.
         val wide = width.toFloat()
         val tall = tall(bars)
@@ -287,7 +290,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         GLES30.glUniform1f(program.at("uBorderOn"), if (drawn.on) min(1f, going * 4f) else 0f)
 
         val title = settings.title
-        val on = if (!title.on) 0f else if (settings.holdTitle) 1f else settings.kept.let { title.shown(timeUs, it.first, it.last) }
+        val on = if (!title.on) 0f else if (settings.holdTitle) 1f else settings.kept.let { title.shown(timeUs / speed, it.first / speed, it.last / speed) }
         GLES30.glUniform1i(program.at("uTitle"), 6)
         GLES30.glUniform1f(program.at("uTitleOn"), on)
         if (on > 0f) {
