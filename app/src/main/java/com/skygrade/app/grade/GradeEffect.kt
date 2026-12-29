@@ -239,8 +239,8 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
     private fun between(e: Edges, cut: Float) = Edges(e.left, cut / 2 + e.top * (1 - cut), e.right, cut / 2 + e.bottom * (1 - cut))
 
     private fun fit(bars: BarMove, space: Edges): Fit {
-        // Bars that show the picture through them need all of it.
-        val covered = bars.to == null && bars.from == null || bars.style != BarStyle.Soft && bars.style != BarStyle.Glass
+        // Glass shows the picture through it, so it needs all of it.
+        val covered = bars.to == null && bars.from == null || bars.style != BarStyle.Glass
         return if (covered && space.width < 1f) Fit.into(space) else Fit(1f, 0.5f, 0.5f)
     }
 
@@ -288,6 +288,8 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
         // On its way in or out it also fades, or its inner line would be left at the edge.
         val going = if (border.to.on && border.from.on) 1f else if (border.to.on) border.part else 1f - border.part
         GLES30.glUniform1f(program.at("uBorderOn"), if (drawn.on) min(1f, going * 4f) else 0f)
+        fun covers(border: Border) = if (border.on && border.style.fit) 1f else 0f
+        GLES30.glUniform1f(program.at("uClosed"), min(1f, (covers(border.from) + (covers(border.to) - covers(border.from)) * border.part) * 4f))
 
         val title = settings.title
         val on = if (!title.on) 0f else if (settings.holdTitle) 1f else settings.kept.let { title.shown(timeUs / speed, it.first / speed, it.last / speed) }
@@ -493,6 +495,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
             uniform highp sampler2D uHalo; // that light, blurred
             uniform float uVignette; // 0 is off, 1 is a round view
             uniform vec2 uBars; // how much of the height the film bars cover, and their style
+            uniform float uClosed; // 1 when a border covers the edges, so no picture shows behind it
             uniform highp vec4 uHidden; // how far the middle of what you see is from the middle of the picture, and how much you don't see
             uniform highp sampler2D uBorder;
             uniform highp vec4 uBorderAt; // its bottom left corner, and how many of it fit in the frame
@@ -709,7 +712,7 @@ class GradeShaderProgram(private val settings: GradeSettings, private val hdr: B
                 float into = abs(vFrame.y - 0.5) - (0.5 - bar);
                 float on = clamp(into * float(textureSize(uFrame, 0).y) + 0.5, 0.0, 1.0);
                 if (uBars.y == 2.0) return mix(c, vec3(uPaper > 0.0 ? uPaper : 1.0), on);
-                if (uBars.y == 3.0) return c * (1.0 - smoothstep(-0.6 * bar, 0.6 * bar, into));
+                if (uBars.y == 3.0) return c * (1.0 - smoothstep(-0.6 * bar, 0.6 * bar, into)) * (1.0 - uClosed * on);
                 if (uBars.y == 4.0) return c * (1.0 - 0.75 * on);
                 return c * (1.0 - on);
             }

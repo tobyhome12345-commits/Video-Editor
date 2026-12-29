@@ -31,7 +31,7 @@ class MiniatureTest {
     }
 
     @Test fun theLinesFollowThePicture() {
-        for (bars in listOf(FilmBars(), FilmBars(BarStyle.Crop, BarSize.Cinema))) for (style in BorderStyle.entries) {
+        for (bars in listOf(FilmBars(), FilmBars(BarStyle.Crop, BarSize.Cinema), FilmBars(BarStyle.Soft, BarSize.Cinema))) for (style in BorderStyle.entries) {
             val border = Border(style)
             val fit = Fit.of(bars, border, 1920f / 1080)
             val rows = if (bars.on) bars.size.rows(1920, 1080) else 1080

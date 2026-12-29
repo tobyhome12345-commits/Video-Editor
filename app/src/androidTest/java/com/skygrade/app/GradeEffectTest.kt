@@ -317,7 +317,7 @@ class GradeEffectTest {
         scene = { x, y -> intArrayOf(100 + x, 100 + y * 2, 500) }
         settings.split = 0f
         settings.border = BorderMove(Border(BorderStyle.White, BorderSize.Thick))
-        for (bars in listOf(BarStyle.Off, BarStyle.White, BarStyle.Crop)) {
+        for (bars in listOf(BarStyle.Off, BarStyle.White, BarStyle.Crop, BarStyle.Soft)) {
             settings.bars = BarMove(FilmBars(bars, BarSize.Cinema))
             val out = draw(w, h, h)
             val off = if (bars == BarStyle.Off) 0 else bar
@@ -328,7 +328,7 @@ class GradeEffectTest {
                 val here = out[y * w + x]
                 if (y < off || y >= h - off) assertArrayEquals("$bars, x=$x, y=$y is a bar", IntArray(3) { if (bars == BarStyle.White) 1023 else 0 }, here)
                 else if (from > 1f) assertArrayEquals("$bars, x=$x, y=$y is the border", intArrayOf(1023, 1023, 1023), here)
-                else if (from < -1f) {
+                else if (from < -1f && bars != BarStyle.Soft) {
                     assertEquals("$bars, x=$x, y=$y", 100 + w / 2f + (x - w / 2f) / size, here[0].toFloat(), 4f)
                     assertEquals("$bars, x=$x, y=$y", 100 + 2 * (h / 2f + (y - h / 2f) / size), here[1].toFloat(), 6f)
                 }

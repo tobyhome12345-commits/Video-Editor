@@ -79,8 +79,8 @@ class Fit(val size: Float, val x: Float, val y: Float) {
     companion object {
         /** Where the picture ends up in a frame of this shape, once nothing moves any more. */
         fun of(bars: FilmBars, border: Border, aspect: Float): Fit {
-            // Bars that show the picture through them need all of it, and so does a border that's drawn on it.
-            if (!border.on || !border.style.fit || bars.on && (bars.style == BarStyle.Soft || bars.style == BarStyle.Glass)) return Fit(1f, 0.5f, 0.5f)
+            // Glass shows the picture through it, so it needs all of it, and so does a border that's drawn on it.
+            if (!border.on || !border.style.fit || bars.on && bars.style == BarStyle.Glass) return Fit(1f, 0.5f, 0.5f)
             val keep = if (bars.on) bars.size.keep(aspect) else 1f
             val e = border.inside(aspect, keep).over(aspect, keep)
             return into(Edges(e.left, 0.5f + (e.top - 0.5f) * keep, e.right, 0.5f + (e.bottom - 0.5f) * keep))
